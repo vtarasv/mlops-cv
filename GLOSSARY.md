@@ -424,3 +424,25 @@ _Avoid_: trial (that is a training run of the detector's tuning)
 The self-hosted browser app where auto-labels are viewed against ground truth, and later
 corrected.
 _Avoid_: viewer, labeling tool
+
+### Edge tracking
+
+**Frame-to-tracks rate**:
+How many frames per second the edge device turns into tracks, counted from a frame entering the
+pipeline to its tracks leaving the tracker. It is the speed two pipelines are compared on.
+_Avoid_: inference FPS, model FPS (those time the detector alone)
+
+**Glass-to-glass latency**:
+The time from the camera sensor's exposure of a frame to that frame's pixels on the operator's
+screen.
+_Avoid_: stream delay, lag
+
+**Detection age**:
+How old the frame behind the newest drawn boxes is when the operator sees them, counted from its
+exposure. It exceeds glass-to-glass latency because the video does not wait for the detector.
+_Avoid_: box delay, inference latency
+
+**Time-to-track**:
+The time from an object first being visible in the video to a box with its track id being drawn
+on it.
+_Avoid_: acquisition time, confirmation delay

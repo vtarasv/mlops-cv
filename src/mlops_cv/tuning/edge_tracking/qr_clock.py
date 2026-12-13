@@ -1,13 +1,4 @@
-"""Glass-to-glass by QR clock: screenshot the clock page, then decode both QRs per screenshot.
-
-The page shows the desktop's time as a QR beside the Pi's video, and the Pi's camera films the page.
-In one screenshot, the clock QR is "now" and the newest QR inside the video is when the camera saw
-it: their difference is glass-to-glass, with no clock sync and the screenshot's own delay cancelled.
-
-    uv run --with playwright==1.66.0 python -m mlops_cv.tuning.edge_tracking.qr_clock capture \
-        --whep http://raspberrypi5.local:8889/view/whep --out <dir>
-    uv run python -m mlops_cv.tuning.edge_tracking.qr_clock analyse <dir>
-"""
+"""Glass-to-glass by QR clock: screenshot the clock page beside the video, decode both QRs."""
 
 # pyright: reportMissingImports=false
 # playwright is off the lock: docs/tuning/edge-tracking.md runs it with `uv run --with`
@@ -24,15 +15,24 @@ from urllib.parse import urlencode
 import cv2
 import numpy as np
 
+from mlops_cv.startup import StartupError, exits_on_startup_error
+
 logger = logging.getLogger(__name__)
 
 PAGE = Path(__file__).with_name("qr_clock.html")
 REGIONS = ("clock", "video")  # the page's element ids, cropped out of each screenshot
+PLAYWRIGHT = "playwright==1.66.0"
+# Beyond this the video froze or a QR misread: 8x the 250 ms bar, and never latency to report.
+MAX_MS = 2000
+MIN_READ_RATE = 0.8  # below it the capture is repeated
 
 
 def capture(source: dict[str, str], out: Path, seconds: float, rate: float, headless: bool) -> None:
     """Open the page in full-screen Chrome, for the camera; save ``rate`` screenshots a second."""
-    from playwright.sync_api import sync_playwright
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise StartupError(f"no playwright: run this with `uv run --with {PLAYWRIGHT}`") from exc
 
     out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
@@ -52,7 +52,8 @@ def capture(source: dict[str, str], out: Path, seconds: float, rate: float, head
         layout = {}
         for region in REGIONS:
             box = page.locator(f"#{region}").bounding_box()
-            assert box is not None, f"#{region} is not on the page"
+            if box is None:
+                raise RuntimeError(f"#{region} is not laid out on {PAGE}")
             layout[region] = [round(box[k]) for k in ("x", "y", "width", "height")]
         (out / "layout.json").write_text(json.dumps(layout))
         due = time.monotonic()
@@ -72,7 +73,10 @@ def _newest(image: np.ndarray) -> int | None:
 
 def analyse(shots: Path) -> dict[str, object]:
     """Per screenshot, clock QR minus the video's newest QR (ms); unreadable ones only counted."""
-    layout = json.loads((shots / "layout.json").read_text())
+    layout_file = shots / "layout.json"
+    if not layout_file.is_file():
+        raise StartupError(f"no {layout_file}: run `qr_clock capture --out {shots}` first")
+    layout = json.loads(layout_file.read_text())
     paths = sorted(shots.glob("*.jpg"))
     read: dict[str, list[int | None]] = {region: [] for region in REGIONS}
     for path in paths:
@@ -82,7 +86,9 @@ def analyse(shots: Path) -> dict[str, object]:
         for region in REGIONS:
             x, y, w, h = layout[region]
             read[region].append(_newest(image[y : y + h, x : x + w]))
-    ms = [c - v for c, v in zip(*read.values(), strict=True) if c is not None and v is not None]
+    both = [c - v for c, v in zip(*read.values(), strict=True) if c is not None and v is not None]
+    ms = [d for d in both if 0 <= d <= MAX_MS]
+    rate = len(ms) / len(paths) if paths else 0.0
     stats = (
         dict(zip(("p50", "p95", "max"), np.percentile(ms, [50, 95, 100]).tolist(), strict=True))
         if ms
@@ -91,15 +97,18 @@ def analyse(shots: Path) -> dict[str, object]:
     return {
         "screenshots": len(paths),
         **{f"{region}_read": sum(v is not None for v in read[region]) for region in REGIONS},
-        "read_rate": len(ms) / len(paths) if paths else 0.0,
+        "out_of_window": len(both) - len(ms),
+        "read_rate": rate,
+        "repeat": rate < MIN_READ_RATE,
         "glass_to_glass_ms": ms,
         **stats,
     }
 
 
+@exits_on_startup_error
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    p = argparse.ArgumentParser(description="Glass-to-glass by QR clock: capture, then analyse.")
+    p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
     cap = sub.add_parser("capture", help="screenshot the clock page beside a stream")
     source = cap.add_mutually_exclusive_group(required=True)
@@ -120,8 +129,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     result = analyse(args.shots)
     (args.shots / "glass_to_glass.json").write_text(json.dumps(result, indent=1))
-    summary = {k: v for k, v in result.items() if k != "glass_to_glass_ms"}
-    logger.info(json.dumps(summary))
+    logger.info(json.dumps({k: v for k, v in result.items() if k != "glass_to_glass_ms"}))
+    if result["repeat"]:
+        logger.error(f"under {MIN_READ_RATE:.0%} of screenshots readable: repeat the capture")
+        return 1
     return 0
 
 

@@ -13,13 +13,13 @@ from mlops_cv.edge.runtime import NcnnDetector
 class TorchDetector:
     """ultralytics ``best.pt`` in eager FP32 on the CPU, its one-to-many head's raw output."""
 
-    def __init__(self, weights: Path, imgsz: int, threads: int) -> None:
+    def __init__(self, weights: Path, imgsz: int, num_threads: int) -> None:
         import cv2
         import torch
         from ultralytics.nn.tasks import load_checkpoint
 
-        torch.set_num_threads(threads)
-        cv2.setNumThreads(threads)  # ultralytics' import sets OpenCV's to 0
+        torch.set_num_threads(num_threads)
+        cv2.setNumThreads(num_threads)  # ultralytics' import sets OpenCV's to 0
         model: Any
         model, _ = load_checkpoint(weights, device=torch.device("cpu"), fuse=False)
         model.end2end = False  # before fuse, as the predictor does: fusing drops one-to-many
@@ -36,14 +36,14 @@ class TorchDetector:
 class TrueFp32Detector(NcnnDetector):
     """`NcnnDetector` with ncnn's three FP16 options off, so it stores and computes in FP32."""
 
-    def __init__(self, model_dir: Path, imgsz: int, threads: int) -> None:
+    def __init__(self, model_dir: Path, imgsz: int, num_threads: int) -> None:
         import ncnn
 
         self.imgsz = imgsz
         self.net = ncnn.Net()  # type: ignore[attr-defined]
         opt = self.net.opt
         opt.use_vulkan_compute = False
-        opt.num_threads = threads  # before loading, as in NcnnDetector
+        opt.num_threads = num_threads  # before loading, as in NcnnDetector
         opt.use_fp16_storage = opt.use_fp16_packed = opt.use_fp16_arithmetic = False
         param = next(model_dir.glob("*.param"))
         self.net.load_param(str(param))

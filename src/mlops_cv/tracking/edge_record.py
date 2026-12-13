@@ -35,6 +35,11 @@ def timings_path(label: str, variant: str) -> str:
     return f"{device_dir(label)}/{variant}/timings.json"
 
 
+def packages_path(label: str, variant: str) -> str:
+    """The run-artifact path of the package versions one variant's readings were taken with."""
+    return f"{device_dir(label)}/{variant}/packages.json"
+
+
 def shown_dir(label: str) -> str:
     """The run-artifact directory holding one device's per-shown-frame records."""
     return f"{device_dir(label)}/shown"

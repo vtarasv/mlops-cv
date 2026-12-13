@@ -1,0 +1,20 @@
+# Session A, NCNN on the image's Python: per cell as served (FP16) with tracks, true FP32, then
+# the published FP32 graph's detections and latency (the gate needs every NCNN variant's dump).
+# Noise check: n320 as served three more times, under the session dir, off the record.
+warmup: {detector: ncnn-served, model_version: "5", minutes: 20}
+passes:
+  - {name: n320-served, argv: [edge.bench, --model-version, "2", --variants, ncnn-fp16-320, --tracking]}
+  - {name: n320-truefp32, argv: [tuning.edge_tracking.bench, --detector, ncnn-truefp32, --model-version, "2"]}
+  - {name: n320-fp32-detections, argv: [edge.bench, --model-version, "2", --variants, ncnn-fp32-320]}
+  - {name: n640-served, argv: [edge.bench, --model-version, "3", --variants, ncnn-fp16-640, --tracking]}
+  - {name: n640-truefp32, argv: [tuning.edge_tracking.bench, --detector, ncnn-truefp32, --model-version, "3"]}
+  - {name: n640-fp32-detections, argv: [edge.bench, --model-version, "3", --variants, ncnn-fp32-640]}
+  - {name: s320-served, argv: [edge.bench, --model-version, "4", --variants, ncnn-fp16-320, --tracking]}
+  - {name: s320-truefp32, argv: [tuning.edge_tracking.bench, --detector, ncnn-truefp32, --model-version, "4"]}
+  - {name: s320-fp32-detections, argv: [edge.bench, --model-version, "4", --variants, ncnn-fp32-320]}
+  - {name: s640-served, argv: [edge.bench, --model-version, "5", --variants, ncnn-fp16-640, --tracking]}
+  - {name: s640-truefp32, argv: [tuning.edge_tracking.bench, --detector, ncnn-truefp32, --model-version, "5"]}
+  - {name: s640-fp32-detections, argv: [edge.bench, --model-version, "5", --variants, ncnn-fp32-640]}
+  - {name: n320-served-noise-1, argv: [tuning.edge_tracking.bench, --detector, ncnn-served, --model-version, "2", --out, "{out}/noise-1"]}
+  - {name: n320-served-noise-2, argv: [tuning.edge_tracking.bench, --detector, ncnn-served, --model-version, "2", --out, "{out}/noise-2"]}
+  - {name: n320-served-noise-3, argv: [tuning.edge_tracking.bench, --detector, ncnn-served, --model-version, "2", --out, "{out}/noise-3"]}

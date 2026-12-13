@@ -145,3 +145,10 @@ def test_tracking_timings_are_pinned_and_round_trip() -> None:
 def test_the_thread_count_tag_is_pinned_and_not_read_as_a_package() -> None:
     assert edge_record.threads_tag("pi5") == "optimize.threads.pi5"
     assert edge_record.package_versions({edge_record.threads_tag("pi5"): "4"}, "pi5") == {}
+
+
+def test_packages_path_is_pinned() -> None:
+    assert (
+        edge_record.packages_path("pi5", "torch-fp32-640")
+        == "edge/pi5/torch-fp32-640/packages.json"
+    )

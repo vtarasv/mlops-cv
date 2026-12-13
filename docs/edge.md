@@ -7,8 +7,7 @@ What the Pi is for, none of it with torch or ultralytics:
 | measure a model on the Pi and gate it | `edge.bench` on the Pi, then `make edge-gate` on the desktop |
 | measure tracking on the whole test split | `edge.bench --tracking` on the Pi |
 | make the replay files | `edge.replay` on the Pi |
-| track the camera or a replay file live | `edge.track_view` on the Pi |
-| watch the model on the camera | `edge.live_view` on the Pi, then open `http://<pi-host>:8090/` |
+| track the camera or a replay file live and watch it | `edge.track_view` on the Pi, then open `http://<pi-host>:8090/` |
 | stream the camera into the desktop's streaming pipeline | `rpicam-vid` on the Pi, the producer on the desktop: [streaming.md](streaming.md#example-streaming-from-an-edge-devices-camera-raspberry-pi-5) |
 
 The two edge tools act on `aerial-object-detector-edge`, the edge target's registered model, and pull its NCNN
@@ -56,7 +55,7 @@ cd <subset-dir> && rsync -a --relative images/test <pi>:<dir>/subset/   # the de
 cd <raw-dir> && rsync -a --relative VisDrone2019-VID-test-dev/sequences <pi>:<dir>/raw/   # DATA__RAW_DIR
 ```
 
-On the edge image, `mlops-cv-edge.service` starts the tracking view from `/data/mlops-cv` once
+On the edge image, `mlops-cv-edge.service` starts the live tracking application from `/data/mlops-cv` once
 the code is there; stop it before a measurement
 ([yocto/README.md](../yocto/README.md#data-and-the-edge-service)).
 
@@ -158,15 +157,39 @@ test sequence is 16:9 (M)), so ground truth maps into the replay frame by
 ## Live tracking
 
 `edge.track_view` tracks the served line (`EDGE__SERVED_LINE`) on the camera or one replay file,
-always on the newest frame. `mlops-cv-edge.service` runs it on the camera. Two processes, split by
-core ([ADR-003](projects/edge-tracking/adr/0003-two-processes-split-by-core.md)):
+always on the newest frame, draws the tracks into the video and serves the operator page.
+`mlops-cv-edge.service` runs it on the camera. Two processes, split by core
+([ADR-003](projects/edge-tracking/adr/0003-two-processes-split-by-core.md)):
 
 | Core | Process | Runs |
 |---|---|---|
-| 0 (`EDGE__VIDEO_CORES`) | video, OpenCV 1 thread | `rpicam-vid` (`--mode 1920:1080:10 --flush`, 1280×720 I420 at 30 fps), the frame source, the newest-frame slot write |
+| 0 (`EDGE__VIDEO_CORES`) | video, OpenCV 1 thread | `rpicam-vid` (`--mode 1920:1080:10 --flush`, 1280×720 I420 at 30 fps), the frame source, the newest-frame slot write, the overlay, `ffmpeg`, the operator page |
 | 1–3 (`EDGE__TRACKING_CORES`) | tracking, spawned and respawned (1 s) by the video process | ncnn (3 threads, set before load) and OpenCV (3) on the newest frame, then the tracker |
 
 MediaMTX is its own unit, also on core 0.
+
+```mermaid
+flowchart LR
+  src["camera (rpicam-vid)<br/>or replay file"] -->|I420 30 fps| video
+  subgraph core0["core 0: video process"]
+    video["frame source"] --> draw["overlay: newest tracks'<br/>boxes + ids"] --> ffmpeg["ffmpeg libx264"]
+    video --> rec[("shown record<br/>EDGE__SHOWN_RECORD")]
+    page["operator page :8090<br/>SSE status"]
+  end
+  video -->|newest-frame slot| tracking["cores 1–3: tracking process<br/>ncnn → ByteTrack"]
+  tracking -->|tracks, pipe| draw
+  ffmpeg -->|MPEG-TS, Unix socket| mediamtx["MediaMTX<br/>WHEP :8889/view/whep"]
+  mediamtx -->|WebRTC| browser["operator's browser"]
+  page -->|page + status| browser
+```
+
+Each frame gets the newest tracks' boxes, classes and ids drawn in, with no forward prediction
+([ADR-002](projects/edge-tracking/adr/0002-boxes-drawn-into-frames.md)): converted I420 → BGR →
+I420 on core 0 only when there are boxes to draw. `ffmpeg` encodes it (libx264 `ultrafast`,
+`zerolatency`, constrained baseline, 1 thread, an IDR frame every second, 2 Mbit/s) into
+MediaMTX's socket (`EDGE__VIDEO_SOCKET`, `/run/mediamtx/view.sock`). The write blocks while the
+encoder is behind. Frames are dropped while the socket is missing (MediaMTX removes it for ~5 s of
+every 15 s while nothing writes, M), and a dead `ffmpeg` is restarted at most once a second.
 
 Camera frames are stamped on arrival (monotonic clock), replay frames index ÷ fps, paced at the
 file's fps. The tracker's 1 s lost budget follows these stamps. Every 10 s the video process logs
@@ -178,27 +201,30 @@ python3 -m mlops_cv.edge.track_view                             # the camera
 python3 -m mlops_cv.edge.track_view --replay uav0000009_03358_v # a replay file; exits at its end
 ```
 
-On the Pi 5 with the camera, before the video output exists (M, 4 min, n640): 30.0 frames/s read,
-0 dropped, 13.6 tracks/s (inference about 68 ms), core 0 at 16 %, cores 1–3 at
+On the Pi 5 with the camera, before the video output existed (M, 4 min, n640): 30.0 frames/s
+read, 0 dropped, 13.6 tracks/s (inference about 68 ms), core 0 at 16 %, cores 1–3 at
 91–94 %. A killed tracking process is tracking again 2.4 s later (1 s wait, then spawn and model
 load); the read rate doesn't move.
 
 The model lives at `/data/models/<model>-<imgsz>/ncnn-fp16-<imgsz>_ncnn_model`. Stop
-`mlops-cv-edge` before a manual run: the camera takes one reader.
+`mlops-cv-edge` before a manual run: the camera, the page's port and MediaMTX's socket take one
+user each.
 
-## Live view
+## Operator page
 
-```bash
-python3 -m mlops_cv.edge.live_view                              # web: http://<pi-host>:8090/
-python3 -m mlops_cv.edge.live_view --pull-only                  # pull the champion's ncnn-fp16-<imgsz>, print its dir
-python3 -m mlops_cv.edge.live_view --model <dir>_ncnn_model     # a pulled model, no MLflow
-DISPLAY=:0 python3 -m mlops_cv.edge.live_view --show screen     # Raspberry Pi OS desktop; q quits
-```
+`http://<pi-host>:8090/` (`EDGE__PAGE_PORT`): the video, played from MediaMTX over WHEP with its
+`reader.js`, and a status line the video process sends once a second over server-sent events:
+degradation level, model line, video frames/s, detector rate, inference ms, frame age (how old the
+frame behind the drawn boxes is), SoC temperature and objects per class. The browser adds the link
+state: "link degraded" below 15 decoded frames/s for 2 s, "connection lost" after 2 s without a
+status. Both the video and the status reconnect by themselves.
 
-It runs the camera through one variant, always on the newest frame, and shows frames/s, inference
-ms, frame age and counts per class. Other flags: `--model-version`, `--variant`,
-`--size 1280x720` (widths are multiples of 64), `--conf 0.3`, `--port 8090`. Stop it with Ctrl-C;
-a background run takes `kill`, and then its `rpicam-vid` child needs one too.
+**Shown record.** With `EDGE__SHOWN_RECORD=/data/shown/<name>.jsonl`, the video process writes one
+`ShownFrame` line per frame it encodes: the frame, its arrival, the processed frame whose tracks it
+drew and that frame's arrival (one monotonic clock), the tracks, the model line and the
+degradation level. On replay, frames are named by their file names, so the gate scores what the
+operator saw once the file is on the served version's record run as
+`edge/<label>/shown/<name>.jsonl`.
 
 ## Troubleshooting
 
@@ -221,13 +247,16 @@ flowchart LR
 
   subgraph device["device (no torch)"]
     bench["edge.bench<br/>latency + detections dump"]
-    live["edge.live_view<br/>camera → boxes"]
+    live["edge.track_view<br/>camera or replay → tracks → video + operator page"]
   end
 
   gate["desktop: make edge-gate<br/>score dumps · Δ vs desktop · track scores"]
+  browser["operator's browser"]
 
   registry --> bench
-  registry --> live
+  registry -->|"--pull-only: both lines' champions"| live
+  live -->|"WebRTC video · SSE status"| browser
+  live -.->|"shown record, once logged"| record
   bench -->|"latency · detections.json · tracks.json · version tags"| record
   record --> gate
   gate -->|"device mAP · Δ · edge/&lt;label&gt;.md · tracking readings<br/>pass: optimize.measured.&lt;label&gt;"| record

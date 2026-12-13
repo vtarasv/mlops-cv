@@ -11,20 +11,22 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Callable, Generator
+from collections import Counter
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from multiprocessing import shared_memory
 from multiprocessing.connection import Connection
 from multiprocessing.context import SpawnContext, SpawnProcess
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import cv2
 import numpy as np
 
 from mlops_cv.config import get_settings
 from mlops_cv.config.settings import EdgeSettings, EdgeTrackerSettings, ModelLine
-from mlops_cv.edge.bench import pull_model
+from mlops_cv.data.convert_visdrone_vid import YOLO_NAMES
+from mlops_cv.edge.bench import TEMP, pull_model
 from mlops_cv.edge.runtime import NcnnDetector
 from mlops_cv.edge.sources import (
     Frame,
@@ -35,9 +37,11 @@ from mlops_cv.edge.sources import (
     replay_record,
 )
 from mlops_cv.edge.tracker import Detector, Tracker, track
+from mlops_cv.edge.video import Encoder, Page, encoder_command, overlay
 from mlops_cv.optimize.artifacts import ncnn_dir_name
 from mlops_cv.optimize.variants import EDGE, served_variant
 from mlops_cv.startup import StartupError, exits_on_startup_error
+from mlops_cv.tracking.edge_record import ShownFrame
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +49,8 @@ HEADER = 16  # index and stamp, as float64
 POLL_S = 0.002  # the tracking process's wait for a newer frame, when it outruns the source
 RESPAWN_S = 1.0
 LOG_S = 10.0
+STATUS_S = 1.0  # the page's status line, also its heartbeat
+SEEN = 300  # frames remembered for naming the drawn one: tracks older than 10 s name none
 
 
 def pin(cores: tuple[int, ...]) -> None:
@@ -205,21 +211,90 @@ def model_dir(edge: EdgeSettings, line: ModelLine) -> Path:
     return edge.models_dir / f"{line.model}-{line.imgsz}" / ncnn_dir_name(variant)
 
 
-def run(frames: Generator[Frame], tracking: Tracking, fps: float) -> None:
+def temperature() -> float | None:
+    try:
+        return int(TEMP.read_text()) / 1000
+    except OSError:
+        return None
+
+
+def status(
+    level: int,
+    newest: Tracks | None,
+    fps: float,
+    detector_hz: float,
+    frame_age_s: float | None,
+    temp_c: float | None,
+) -> dict[str, Any]:
+    """The operator page's status line; the browser adds the link state."""
+    rows = newest.rows if newest else np.zeros((0, 7))
+    return {
+        "level": level,
+        "line": newest.line if newest else None,
+        "fps": round(fps, 1),
+        "detector_hz": round(detector_hz, 1),
+        "infer_ms": round(newest.ms["inference"]) if newest else None,
+        "frame_age_ms": None if frame_age_s is None else round(1000 * frame_age_s),
+        "temp_c": temp_c,
+        "counts": dict(Counter(YOLO_NAMES[int(c)] for c in rows[:, 5])),
+        "total": len(rows),
+    }
+
+
+def run(
+    frames: Iterator[Frame],
+    tracking: Tracking,
+    fps: float,
+    encoder: Encoder,
+    page: Page,
+    record: TextIO | None = None,
+) -> None:
+    """Each frame: feed tracking, draw the newest tracks into it, encode it, record it."""
     n = updates = drops = 0
     start = prev = gap = 0.0
+    page_n = page_updates = 0
+    page_at = 0.0
+    seen: dict[int, tuple[str, float]] = {}  # recent frames' names and arrivals, by index
+    drawn: dict[str, Any] = {}  # the newest tracks as the record names them
     for frame in frames:
         now = frame.arrival
         if not n:
-            start = prev = now
+            start = prev = page_at = now
+        seen[frame.index] = (frame.name, now)
+        seen.pop(frame.index - SEEN, None)
         tracking.put(frame.i420, frame.index, frame.stamp)
-        updates += len(tracking.poll())
+        got = tracking.poll()
+        newest = tracking.newest
+        if newest is None:
+            drawn = {}
+        elif got:
+            name, arrival = seen.get(newest.index, (None, None))
+            tracks = newest.rows.tolist()
+            drawn = {
+                "drawn": name,
+                "drawn_arrival_s": arrival,
+                "tracks": tracks,
+                "line": newest.line,
+            }
+        encoder.write(overlay(frame.i420, newest.rows) if newest else frame.i420)
+        level = 0 if newest else 2
+        if record:
+            shown = ShownFrame(frame=frame.name, arrival_s=now, level=level, **drawn)
+            record.write(shown.model_dump_json() + "\n")
+        updates += len(got)
+        page_updates += len(got)
         step = now - prev
         if step > 1.5 / fps:
             drops += round(step * fps) - 1
-        n, gap, prev = n + 1, max(gap, step), now
+        n, page_n, gap, prev = n + 1, page_n + 1, max(gap, step), now
+        if now - page_at >= STATUS_S:
+            arrival = drawn.get("drawn_arrival_s")
+            age = None if arrival is None else now - arrival
+            span = now - page_at
+            rates = (page_n - 1) / span, page_updates / span
+            page.publish(status(level, newest, *rates, age, temperature()))
+            page_n, page_updates, page_at = 1, 0, now
         if now - start >= LOG_S:
-            newest = tracking.newest
             ms = " ".join(f"{k} {v:.1f}" for k, v in newest.ms.items()) if newest else "-"
             logger.info(
                 f"{(n - 1) / (now - start):.2f} frames/s, {drops} dropped "
@@ -260,6 +335,13 @@ def main(argv: list[str] | None = None) -> int:
         frames, fps = replay(edge.replay_dir, record), record.fps
     else:
         frames, fps = camera(camera_command(edge), edge.frame_size), edge.camera_fps
+    try:
+        page = Page(edge.page_port)
+    except OSError as exc:
+        raise StartupError(
+            f"operator page port {edge.page_port}: {exc} — `systemctl stop mlops-cv-edge` if it "
+            "runs, else set EDGE__PAGE_PORT"
+        ) from None
     tracking = Tracking(
         multiprocessing.get_context("spawn"),
         i420_shape(edge.frame_size),
@@ -268,10 +350,17 @@ def main(argv: list[str] | None = None) -> int:
         edge.tracker,
         edge.tracking_cores,
     )
-    logger.info(f"tracking {line} on {args.replay or 'the camera'}")
+    encoder = Encoder(encoder_command(edge.frame_size, fps, edge.video_socket), edge.video_socket)
+    logger.info(f"tracking {line} on {args.replay or 'the camera'}, operator page on :{page.port}")
     try:
-        with contextlib.closing(frames):
-            run(frames, tracking, fps)
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(contextlib.closing(frames))
+            stack.callback(encoder.close)
+            record = None
+            if edge.shown_record:
+                edge.shown_record.parent.mkdir(parents=True, exist_ok=True)
+                record = stack.enter_context(edge.shown_record.open("w"))
+            run(frames, tracking, fps, encoder, page, record)
     except EOFError as exc:
         logger.error(f"{exc} — exiting; systemd restarts the service")
         return 1
@@ -279,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         pass
     finally:
         tracking.stop()
+        page.close()
     return 0
 
 

@@ -5,13 +5,15 @@ from __future__ import annotations
 import itertools
 import multiprocessing
 import os
+import threading
 import time
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from mlops_cv.config.settings import EdgeTrackerSettings
-from mlops_cv.edge.track_view import RESPAWN_S, Slot, Tracking, Tracks
+from mlops_cv.edge.track_view import RESPAWN_S, Slot, Tracking, Tracks, pin
 
 pytest.importorskip("trackers")
 
@@ -115,3 +117,40 @@ def test_a_killed_tracking_process_is_respawned_after_a_second(tracking) -> None
     assert tracking.process is not first and tracking.process.is_alive()  # type: ignore[union-attr]
     assert time.monotonic() - killed >= RESPAWN_S
     assert got[-1].index >= 1000
+
+
+def run_tracking(pids) -> None:
+    """A stand-in video process: starts tracking, reports its pid, feeds no frame."""
+    tracking = Tracking(
+        SPAWN, SHAPE, FakeDetector, EdgeTrackerSettings(), tuple(os.sched_getaffinity(0))
+    )
+    pids.put(tracking.process.pid)  # type: ignore[union-attr]
+    threading.Event().wait()
+
+
+def test_a_tracking_process_ends_when_its_video_process_is_killed() -> None:
+    pids = SPAWN.Queue()
+    video = SPAWN.Process(target=run_tracking, args=(pids,))
+    video.start()
+    child = pids.get(timeout=30)
+    video.kill()
+    video.join()
+    deadline = time.monotonic() + 30
+    while Path(f"/proc/{child}").exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not Path(f"/proc/{child}").exists()
+
+
+def test_pin_pins_threads_started_before_it() -> None:
+    before = os.sched_getaffinity(0)
+    core = min(before)
+    stop = threading.Event()
+    thread = threading.Thread(target=stop.wait)
+    thread.start()
+    try:
+        pin((core,))
+        assert os.sched_getaffinity(thread.native_id) == {core}  # type: ignore[arg-type]
+    finally:
+        stop.set()
+        thread.join()
+        pin(tuple(before))

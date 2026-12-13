@@ -6,11 +6,11 @@ Labels: (M) measured, (D) documented, (A) assumed.
 
 ## Context
 
-The Pi 5 has four cores. The video path reads 30 frames/s from the camera or a replay file and
-must never wait. The tracking path runs the detector and the tracker on the newest frame at about
-10 Hz. Both are Python. ncnn's Python `forward` holds the GIL for the whole forward: a second
-Python thread saw gaps of 51 ms p50 / 78 ms p99, one forward each (M, desktop, n640 FP16). A frame
-lasts 33 ms.
+The Pi 5 has four cores (D). The video path reads 30 frames/s (D) from the camera or a replay
+file and must never wait. The tracking path runs the detector and the tracker on the newest frame
+at about 10 Hz (the requirement). Both are Python. ncnn's Python `forward` holds the GIL for the
+whole forward: a second Python thread saw gaps of 51 ms p50 / 78 ms p99, one forward each (M,
+desktop, n640 FP16). A frame lasts 33 ms.
 
 ## Options
 
@@ -25,6 +25,7 @@ lasts 33 ms.
 
 Option 2. The video process pins itself to core 0 (`EDGE__VIDEO_CORES`) and spawns the tracking
 process, which pins itself to cores 1–3 (`EDGE__TRACKING_CORES`) before ncnn starts its threads.
+Each pins every one of its threads: threads started on import keep the old mask otherwise.
 
 - **Frames cross in one shared-memory slot** holding the newest frame, its index and stamp.
   The video process overwrites it every frame; the tracking process copies out the newest one
@@ -44,10 +45,13 @@ process, which pins itself to cores 1–3 (`EDGE__TRACKING_CORES`) before ncnn s
 - − Core 0 copies every frame into the slot (1.4 MB at 1280×720).
 - − A respawn reloads the model and starts a fresh tracker: track ids restart.
 - − Live preprocessing converts from I420, the bench from BGR, so their preprocess timings differ
-  slightly; inference, NMS and tracker are the same code.
+  slightly; inference, NMS and tracker are the same code. Live frames are I420 (chroma at a
+  quarter of the pixels) and replay frames are resized from the JPEGs, so live detections can
+  differ from the bench's on the same sequence.
 
 ## Assumptions
 
 - A1. The slot copy fits in core 0's spare 29 % (A). Check: core-0 load with the camera.
-- A2. A lock held by a tracking process killed mid-copy only costs that process's slot: the
-  respawn builds a new one (A, by construction).
+- A2. A lock held by a process killed mid-copy costs only that slot (A, by construction): the
+  respawn builds a new one, and the tracking process waits on the lock with a timeout, so it
+  sees a killed video process and exits.

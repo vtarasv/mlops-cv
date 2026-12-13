@@ -39,6 +39,12 @@ RESPAWN_S = 1.0  # after the tracking process dies
 LOG_S = 10.0  # between the video process's rate lines
 
 
+def pin(cores: tuple[int, ...]) -> None:
+    """Pin every thread of this process: the affinity call alone pins only the calling one."""
+    for tid in os.listdir("/proc/self/task"):  # threads started on import, e.g. OpenBLAS's
+        os.sched_setaffinity(int(tid), cores)
+
+
 @dataclass
 class Slot:
     """One newest-frame slot in shared memory: the video process overwrites, tracking copies out."""
@@ -71,12 +77,14 @@ class Slot:
 
     def newest(self, after: int) -> tuple[np.ndarray, int, float] | None:
         """A copy of the slot's frame, its index and stamp; None unless newer than ``after``."""
-        with self.lock:
+        if not self.lock.acquire(timeout=POLL_S):  # a writer killed mid-write never releases it
+            return None
+        try:
             header, data = self._views()
             index, stamp = int(header[0]), float(header[1])
-            if index <= after:
-                return None
-            return data.copy(), index, stamp
+            return None if index <= after else (data.copy(), index, stamp)
+        finally:
+            self.lock.release()
 
     def unlink(self) -> None:
         self.shm.close()
@@ -101,7 +109,7 @@ def tracking_loop(
     cores: tuple[int, ...],
 ) -> None:
     """The tracking process: the slot's newest frame -> its tracks, sent to the video process."""
-    os.sched_setaffinity(0, cores)  # before ncnn starts its threads, which inherit it
+    pin(cores)  # before ncnn starts its threads, which inherit it
     cv2.setNumThreads(len(cores))
     detector = load_detector()
     tracker = Tracker(settings)
@@ -229,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
         raise StartupError(f"no model at {model} — run `{pull}`")
     if missing := set(edge.video_cores + edge.tracking_cores) - os.sched_getaffinity(0):
         raise StartupError(f"cores {sorted(missing)} unavailable — set EDGE__*_CORES")
-    os.sched_setaffinity(0, edge.video_cores)  # rpicam-vid inherits it
+    pin(edge.video_cores)  # rpicam-vid inherits it
     cv2.setNumThreads(len(edge.video_cores))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # systemd's stop runs the clean-up
     frames = (

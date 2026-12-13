@@ -163,7 +163,7 @@ core ([ADR-003](projects/edge-tracking/adr/0003-two-processes-split-by-core.md))
 
 | Core | Process | Runs |
 |---|---|---|
-| 0 (`EDGE__VIDEO_CORES`) | video, OpenCV 1 thread | `rpicam-vid` (`--mode 1920:1080:10 --flush`, 1280×720 I420 at 30 fps), the frame source, the newest-frame slot write; MediaMTX (its own unit) |
+| 0 (`EDGE__VIDEO_CORES`) | video, OpenCV 1 thread | `rpicam-vid` (`--mode 1920:1080:10 --flush`, 1280×720 I420 at 30 fps, (D) settings), the frame source, the newest-frame slot write; MediaMTX (its own unit) |
 | 1–3 (`EDGE__TRACKING_CORES`) | tracking, spawned and respawned (1 s) by the video process | ncnn (3 threads, set before load) and OpenCV (3) on the newest frame, then the tracker |
 
 Camera frames are stamped on arrival (monotonic clock), replay frames index ÷ fps, paced at the

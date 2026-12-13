@@ -17,7 +17,7 @@ SEQ = "uav0000009_03358_v"
 
 
 def test_the_camera_command_is_the_measured_one() -> None:
-    """--flush: without it each frame waits a frame in rpicam-vid's stdio buffer (ticket 19)."""
+    """--flush: without it each frame waits a frame in rpicam-vid's stdio buffer."""
     cmd = sources.camera_command(EdgeSettings())
     assert cmd[0] == "rpicam-vid"
     flags = " ".join(cmd)
@@ -48,12 +48,13 @@ def test_the_camera_yields_numbered_frames_stamped_on_arrival() -> None:
     assert all(f.i420.shape == SHAPE and (f.i420 == f.index).all() for f in got)
     stamps = [f.stamp for f in got]
     assert before <= stamps[0] <= stamps[1] <= stamps[2] <= time.monotonic()
+    assert [f.arrival for f in got] == stamps
     with pytest.raises(EOFError):
         next(frames)
 
 
 def test_a_camera_that_delivers_no_frame_fails_startup() -> None:
-    with pytest.raises(StartupError, match="rpicam-hello --list-cameras"):
+    with pytest.raises(StartupError, match="systemctl stop mlops-cv-edge.*rpicam-hello"):
         next(sources.camera(fake_camera(0), SIZE))
 
 
@@ -78,10 +79,15 @@ def test_replay_paces_frames_at_the_sequence_fps_stamped_index_over_fps(tmp_path
     write_replay(tmp_path / "replay", 5, fps)
     start = time.monotonic()
     arrivals, got = [], []
-    for frame in sources.replay(tmp_path / "replay", SEQ, SIZE):
+    record = sources.replay_record(tmp_path / "replay", SEQ, SIZE)
+    for frame in sources.replay(tmp_path / "replay", record):
         arrivals.append(time.monotonic() - start)
         got.append(frame)
     assert [f.stamp for f in got] == [i / fps for i in range(5)]
+    assert all(
+        start + i / fps <= f.arrival <= start + a
+        for i, (f, a) in enumerate(zip(got, arrivals, strict=True))
+    )
     assert [f.name for f in got] == [f"{SEQ}_{i:07d}.jpg" for i in range(1, 6)]
     assert all((f.i420 == f.index).all() for f in got)
     assert all(t >= i / fps for i, t in enumerate(arrivals))  # never early
@@ -91,4 +97,12 @@ def test_replay_paces_frames_at_the_sequence_fps_stamped_index_over_fps(tmp_path
 def test_a_replay_at_another_frame_size_fails_startup(tmp_path) -> None:
     write_replay(tmp_path / "replay", 1, 30.0)
     with pytest.raises(StartupError, match="mlops_cv.edge.replay"):
-        next(sources.replay(tmp_path / "replay", SEQ, (1280, 720)))
+        sources.replay_record(tmp_path / "replay", SEQ, (1280, 720))
+
+
+def test_a_replay_file_short_of_its_frames_fails_startup(tmp_path) -> None:
+    write_replay(tmp_path / "replay", 2, 30.0)
+    yuv = replay.yuv_path(tmp_path / "replay", SEQ)
+    yuv.write_bytes(yuv.read_bytes()[:-1])
+    with pytest.raises(StartupError, match=f"{SEQ}.yuv"):
+        sources.replay_record(tmp_path / "replay", SEQ, SIZE)

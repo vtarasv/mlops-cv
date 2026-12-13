@@ -23,7 +23,7 @@ import numpy as np
 
 from mlops_cv import benchmark as benchmark_mod
 from mlops_cv.config import Settings, get_settings
-from mlops_cv.config.settings import EdgeTrackerSettings
+from mlops_cv.config.settings import EdgeTrackerSettings, ModelLine
 from mlops_cv.data.subset import IMAGES_DIRNAME, frame_name
 from mlops_cv.data.visdrone_vid import FPS, split_sequences
 from mlops_cv.edge.runtime import NcnnDetector
@@ -112,12 +112,16 @@ def installed_versions(packages: tuple[str, ...] = VERSIONED_PACKAGES) -> dict[s
     return versions
 
 
-def pull_model(version: str | None, variant: str | None = None, dst: Path = Path("models")) -> Path:
-    """Download one published NCNN variant of an edge ``version`` (``None``: the champion) into
-    ``dst``; ``variant`` defaults to the served one at the version's training imgsz."""
+def pull_model(
+    version: str | None,
+    variant: str | None = None,
+    dst: Path = Path("models"),
+    line: ModelLine | None = None,
+) -> Path:
+    """One NCNN variant (default: the served one) of ``version`` or ``line``'s champion."""
     settings = get_settings()
     client.connect(settings, experiment=False)
-    entity = champion.resolve(settings, version, target=EDGE)
+    entity = champion.resolve(settings, version, target=EDGE, line=line)
     if variant is None:
         variant = served_variant(EDGE, champion.training_imgsz(entity.run_id)).name
     return download(ncnn_artifacts(entity.tags, [variant])[variant], dst)

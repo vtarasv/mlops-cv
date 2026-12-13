@@ -43,6 +43,9 @@ class ModelLine(NamedTuple):
     model: str  # e.g. "yolo26n"
     imgsz: int
 
+    def __str__(self) -> str:
+        return f"{self.model}@{self.imgsz}"
+
 
 def _parse_line(value: Any) -> Any:
     """``"yolo26n@640"`` -> ``("yolo26n", 640)``: a line as an env var or ``.env`` sets it."""

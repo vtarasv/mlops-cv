@@ -23,9 +23,10 @@ desktop, n640 FP16). A frame lasts 33 ms.
 
 ## Decision
 
-Option 2. The video process pins itself to core 0 (`EDGE__VIDEO_CORES`) and spawns the tracking
-process, which pins itself to cores 1–3 (`EDGE__TRACKING_CORES`) before ncnn starts its threads.
-Each pins every one of its threads: threads started on import keep the old mask otherwise.
+Option 2. The video process pins itself to core 0 (`EDGE__VIDEO_CORES`), spawns the tracking
+process and pins it to cores 1–3 (`EDGE__TRACKING_CORES`) at once, so its imports and model load
+stay off core 0. Each process pins every one of its threads: threads started on import keep the
+old mask otherwise.
 
 - **Frames cross in one shared-memory slot** holding the newest frame, its index and stamp.
   The video process overwrites it every frame; the tracking process copies out the newest one

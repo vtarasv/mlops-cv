@@ -26,17 +26,25 @@ from mlops_cv.config import get_settings
 from mlops_cv.config.settings import EdgeSettings, EdgeTrackerSettings, ModelLine
 from mlops_cv.edge.bench import pull_model
 from mlops_cv.edge.runtime import NcnnDetector
-from mlops_cv.edge.sources import Frame, camera, camera_command, i420_shape, replay
+from mlops_cv.edge.sources import (
+    Frame,
+    camera,
+    camera_command,
+    i420_shape,
+    replay,
+    replay_record,
+)
 from mlops_cv.edge.tracker import Detector, Tracker, track
+from mlops_cv.optimize.artifacts import ncnn_dir_name
 from mlops_cv.optimize.variants import EDGE, served_variant
 from mlops_cv.startup import StartupError, exits_on_startup_error
 
 logger = logging.getLogger(__name__)
 
-HEADER = 16  # index, stamp: two float64s before the frame
+HEADER = 16  # index and stamp, as float64
 POLL_S = 0.002  # the tracking process's wait for a newer frame, when it outruns the source
-RESPAWN_S = 1.0  # after the tracking process dies
-LOG_S = 10.0  # between the video process's rate lines
+RESPAWN_S = 1.0
+LOG_S = 10.0
 
 
 def pin(cores: tuple[int, ...]) -> None:
@@ -63,17 +71,16 @@ class Slot:
         header = np.ndarray(2, np.float64, self.shm.buf)
         return header, np.ndarray(self.shape, np.uint8, self.shm.buf, HEADER)
 
-    def put(self, frame: np.ndarray, index: int, stamp: float) -> bool:
-        """Overwrite the slot; False (frame skipped) while the reader copies: never blocks."""
+    def put(self, frame: np.ndarray, index: int, stamp: float) -> None:
+        """Overwrite the slot, or skip this frame while the reader copies: never blocks."""
         if not self.lock.acquire(block=False):
-            return False
+            return
         try:
             header, data = self._views()
             data[:] = frame
             header[:] = (index, stamp)
         finally:
             self.lock.release()
-        return True
 
     def newest(self, after: int) -> tuple[np.ndarray, int, float] | None:
         """A copy of the slot's frame, its index and stamp; None unless newer than ``after``."""
@@ -98,18 +105,20 @@ class Tracks:
     index: int
     stamp: float
     rows: np.ndarray  # (m, 7) x1 y1 x2 y2 conf cls track_id, frame pixels
-    ms: dict[str, float]  # per stage
+    ms: dict[str, float]
+    line: str
 
 
 def tracking_loop(
     slot: Slot,
     conn: Connection,
+    line: str,
     load_detector: Callable[[], Detector],
     settings: EdgeTrackerSettings,
     cores: tuple[int, ...],
 ) -> None:
     """The tracking process: the slot's newest frame -> its tracks, sent to the video process."""
-    pin(cores)  # before ncnn starts its threads, which inherit it
+    pin(cores)  # threads started on import; ncnn's start later and inherit it
     cv2.setNumThreads(len(cores))
     detector = load_detector()
     tracker = Tracker(settings)
@@ -123,7 +132,7 @@ def tracking_loop(
             continue
         frame, last, stamp = got
         rows, ms = track(detector, tracker, frame, stamp, cv2.COLOR_YUV2RGB_I420)
-        conn.send(Tracks(last, stamp, rows, ms))
+        conn.send(Tracks(last, stamp, rows, ms, line))
 
 
 class Tracking:
@@ -133,23 +142,26 @@ class Tracking:
         self,
         ctx: SpawnContext,
         shape: tuple[int, int],
+        line: ModelLine,
         load_detector: Callable[[], Detector],
         settings: EdgeTrackerSettings,
         cores: tuple[int, ...],
     ) -> None:
-        self.ctx, self.shape = ctx, shape
-        self.args = (load_detector, settings, cores)
+        self.ctx, self.shape, self.line = ctx, shape, line
+        self.load_detector, self.settings, self.cores = load_detector, settings, cores
         self.process: SpawnProcess | None = None
+        self.newest: Tracks | None = None  # None from a death until the new process's first tracks
         self.respawn_at = 0.0
         self._start()
 
     def _start(self) -> None:
         self.slot = Slot.create(self.shape, self.ctx)
         self.conn, child = self.ctx.Pipe(duplex=False)
-        self.process = self.ctx.Process(
-            target=tracking_loop, args=(self.slot, child, *self.args), daemon=True
-        )
+        args = (self.slot, child, str(self.line), self.load_detector, self.settings, self.cores)
+        self.process = self.ctx.Process(target=tracking_loop, args=args, daemon=True)
         self.process.start()
+        assert self.process.pid is not None
+        os.sched_setaffinity(self.process.pid, self.cores)  # its imports stay off the video core
         child.close()  # the child's end only: its death then reads as EOF here
 
     def _end(self) -> None:
@@ -159,6 +171,7 @@ class Tracking:
         self.conn.close()
         self.slot.unlink()
         self.process = None
+        self.newest = None
 
     def put(self, frame: np.ndarray, index: int, stamp: float) -> None:
         if self.process:
@@ -173,6 +186,7 @@ class Tracking:
                     got.append(self.conn.recv())
             except EOFError:
                 pass
+            self.newest = got[-1] if got else self.newest
             if (code := self.process.exitcode) is not None:
                 logger.warning(f"tracking process exited ({code}), respawn in {RESPAWN_S} s")
                 self._end()
@@ -187,38 +201,38 @@ class Tracking:
 
 
 def model_dir(edge: EdgeSettings, line: ModelLine) -> Path:
-    """Where ``line``'s served NCNN variant is pulled to on the device."""
-    variant = served_variant(EDGE, line.imgsz).name
-    return edge.models_dir / f"{line.model}-{line.imgsz}" / f"{variant}_ncnn_model"
+    variant = served_variant(EDGE, line.imgsz)
+    return edge.models_dir / f"{line.model}-{line.imgsz}" / ncnn_dir_name(variant)
 
 
-def run(frames: Generator[Frame], tracking: Tracking) -> None:
-    """The video process: each frame into the slot, the newest tracks back, rates logged."""
-    n = updates = 0
+def run(frames: Generator[Frame], tracking: Tracking, fps: float) -> None:
+    n = updates = drops = 0
     start = prev = gap = 0.0
-    newest: Tracks | None = None
     for frame in frames:
-        now = time.monotonic()
+        now = frame.arrival
         if not n:
             start = prev = now
         tracking.put(frame.i420, frame.index, frame.stamp)
-        got = tracking.poll()
-        newest = got[-1] if got else newest
-        n, updates, gap, prev = n + 1, updates + len(got), max(gap, now - prev), now
+        updates += len(tracking.poll())
+        step = now - prev
+        if step > 1.5 / fps:
+            drops += round(step * fps) - 1
+        n, gap, prev = n + 1, max(gap, step), now
         if now - start >= LOG_S:
+            newest = tracking.newest
             ms = " ".join(f"{k} {v:.1f}" for k, v in newest.ms.items()) if newest else "-"
-            down = "" if tracking.process else ", tracking down"
             logger.info(
-                f"{(n - 1) / (now - start):.2f} frames/s (max gap {1000 * gap:.0f} ms), "
-                f"{updates / (now - start):.2f} tracks/s (ms: {ms}){down}"
+                f"{(n - 1) / (now - start):.2f} frames/s, {drops} dropped "
+                f"(max gap {1000 * gap:.0f} ms), {updates / (now - start):.2f} tracks/s "
+                f"(ms: {ms}){'' if newest else ', tracking down'}"
             )
-            n, updates, gap = 0, 0, 0.0
+            n, updates, drops, gap, start = 1, 0, 0, 0.0, now
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--replay", metavar="SEQUENCE", help="replay this file (default: the camera)")
-    p.add_argument("--pull-only", action="store_true", help="pull the served line's model, exit")
+    p.add_argument("--pull-only", action="store_true", help="pull both lines' models, exit")
     return p
 
 
@@ -228,10 +242,11 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=settings.log_level.upper(), format="%(message)s")
     args = build_parser().parse_args(argv)
     edge, line = settings.edge, settings.edge.served_line
-    model = model_dir(edge, line)
     if args.pull_only:
-        print(pull_model(None, dst=model.parent))
+        for each in settings.lines(EDGE):
+            print(pull_model(None, dst=model_dir(edge, each).parent, line=each))
         return 0
+    model = model_dir(edge, line)
     if not model.is_dir():
         pull = "python3 -m mlops_cv.edge.track_view --pull-only"
         raise StartupError(f"no model at {model} — run `{pull}`")
@@ -240,23 +255,26 @@ def main(argv: list[str] | None = None) -> int:
     pin(edge.video_cores)  # rpicam-vid inherits it
     cv2.setNumThreads(len(edge.video_cores))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # systemd's stop runs the clean-up
-    frames = (
-        replay(edge.replay_dir, args.replay, edge.frame_size)
-        if args.replay
-        else camera(camera_command(edge), edge.frame_size)
-    )
-    load = functools.partial(NcnnDetector, model, line.imgsz, len(edge.tracking_cores))
+    if args.replay:
+        record = replay_record(edge.replay_dir, args.replay, edge.frame_size)
+        frames, fps = replay(edge.replay_dir, record), record.fps
+    else:
+        frames, fps = camera(camera_command(edge), edge.frame_size), edge.camera_fps
     tracking = Tracking(
         multiprocessing.get_context("spawn"),
         i420_shape(edge.frame_size),
-        load,
+        line,
+        functools.partial(NcnnDetector, model, line.imgsz, len(edge.tracking_cores)),
         edge.tracker,
         edge.tracking_cores,
     )
-    logger.info(f"tracking {line.model}@{line.imgsz} on {args.replay or 'the camera'}")
+    logger.info(f"tracking {line} on {args.replay or 'the camera'}")
     try:
         with contextlib.closing(frames):
-            run(frames, tracking)
+            run(frames, tracking, fps)
+    except EOFError as exc:
+        logger.error(f"{exc} — exiting; systemd restarts the service")
+        return 1
     except KeyboardInterrupt:
         pass
     finally:

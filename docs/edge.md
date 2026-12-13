@@ -163,15 +163,17 @@ core ([ADR-003](projects/edge-tracking/adr/0003-two-processes-split-by-core.md))
 
 | Core | Process | Runs |
 |---|---|---|
-| 0 (`EDGE__VIDEO_CORES`) | video, OpenCV 1 thread | `rpicam-vid` (`--mode 1920:1080:10 --flush`, 1280×720 I420 at 30 fps, (D) settings), the frame source, the newest-frame slot write; MediaMTX (its own unit) |
+| 0 (`EDGE__VIDEO_CORES`) | video, OpenCV 1 thread | `rpicam-vid` (`--mode 1920:1080:10 --flush`, 1280×720 I420 at 30 fps), the frame source, the newest-frame slot write |
 | 1–3 (`EDGE__TRACKING_CORES`) | tracking, spawned and respawned (1 s) by the video process | ncnn (3 threads, set before load) and OpenCV (3) on the newest frame, then the tracker |
+
+MediaMTX is its own unit, also on core 0.
 
 Camera frames are stamped on arrival (monotonic clock), replay frames index ÷ fps, paced at the
 file's fps. The tracker's 1 s lost budget follows these stamps. Every 10 s the video process logs
-its read rate, its longest gap between frames, the tracks rate and the newest frame's stage ms.
+read rate, dropped frames, longest gap and tracks rate to the journal.
 
 ```bash
-python3 -m mlops_cv.edge.track_view --pull-only                 # once: the line's champion into EDGE__MODELS_DIR
+python3 -m mlops_cv.edge.track_view --pull-only                 # once: both lines' champions into EDGE__MODELS_DIR
 python3 -m mlops_cv.edge.track_view                             # the camera
 python3 -m mlops_cv.edge.track_view --replay uav0000009_03358_v # a replay file; exits at its end
 ```

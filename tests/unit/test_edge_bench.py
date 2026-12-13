@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from mlops_cv.config import Settings
-from mlops_cv.config.settings import DataSettings
+from mlops_cv.config.settings import DataSettings, ModelLine
 from mlops_cv.edge import bench
 from mlops_cv.edge.bench import build_parser
 from mlops_cv.tracking import edge_record
@@ -54,7 +54,9 @@ def test_pull_model_downloads_the_named_variant_of_the_resolved_version(
     versions = {("2", "edge"): SimpleNamespace(tags=TAGS, run_id="train-2")}
     monkeypatch.setattr(bench.client, "connect", lambda settings, experiment: None)
     monkeypatch.setattr(
-        bench.champion, "resolve", lambda settings, version, target: versions[version, target]
+        bench.champion,
+        "resolve",
+        lambda settings, version, target, line: versions[version, target],
     )
     monkeypatch.setattr(bench, "download", lambda uri, dst: (uri, dst))
     got = bench.pull_model("2", "ncnn-fp16-640", tmp_path)
@@ -70,11 +72,25 @@ def test_pull_model_defaults_to_the_served_variant_at_the_training_imgsz(
     monkeypatch.setattr(
         bench.champion,
         "resolve",
-        lambda settings, version, target: SimpleNamespace(tags=tags, run_id="train-1"),
+        lambda settings, version, target, line: SimpleNamespace(tags=tags, run_id="train-1"),
     )
     monkeypatch.setattr(bench.champion, "training_imgsz", lambda run_id: 1280)
     monkeypatch.setattr(bench, "download", lambda uri, dst: uri)
     assert bench.pull_model(None) == "runs:/abc/ncnn/ncnn-fp16-1280_ncnn_model"
+
+
+def test_pull_model_resolves_the_given_line_s_champion(monkeypatch, tmp_path) -> None:
+    lines = []
+
+    def resolve(settings, version, target, line):
+        lines.append(line)
+        return SimpleNamespace(tags=TAGS, run_id="train-1")
+
+    monkeypatch.setattr(bench.client, "connect", lambda settings, experiment: None)
+    monkeypatch.setattr(bench.champion, "resolve", resolve)
+    monkeypatch.setattr(bench, "download", lambda uri, dst: uri)
+    bench.pull_model(None, "ncnn-fp16-640", line=ModelLine("yolo26n", 320))
+    assert lines == [ModelLine("yolo26n", 320)]
 
 
 class StubDetector:

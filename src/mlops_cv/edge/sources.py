@@ -18,14 +18,14 @@ from mlops_cv.startup import StartupError
 
 @dataclass(frozen=True, slots=True)
 class Frame:
-    i420: np.ndarray  # (height * 3 / 2, width) uint8
+    i420: np.ndarray
     index: int
-    name: str  # replay: the frame file name; camera: the frame number
-    stamp: float  # s: camera arrival on the monotonic clock; replay index / fps
+    name: str
+    stamp: float  # the tracker's clock: index / fps on replay, so a late frame keeps its time
+    arrival: float
 
 
 def i420_shape(size: tuple[int, int]) -> tuple[int, int]:
-    """The ``(rows, width)`` of one I420 frame of ``size`` (width, height)."""
     return size[1] * 3 // 2, size[0]
 
 
@@ -57,19 +57,23 @@ def camera(command: list[str], size: tuple[int, int]) -> Generator[Frame]:
             buf = proc.stdout.read(n)
             stamp = time.monotonic()
             if len(buf) < n:
-                if not index:  # rpicam-vid exits before its first frame when no camera is attached
-                    raise StartupError("no camera — check the cable: `rpicam-hello --list-cameras`")
+                if not index:
+                    raise StartupError(
+                        f"{command[0]} gave no frame (its error is above) — `systemctl stop "
+                        "mlops-cv-edge` if it runs, else `rpicam-hello --list-cameras`"
+                    )
                 raise EOFError(f"{command[0]} stopped (exit {proc.poll()})")
-            yield Frame(np.frombuffer(buf, np.uint8).reshape(shape), index, str(index), stamp)
+            i420 = np.frombuffer(buf, np.uint8).reshape(shape)
+            yield Frame(i420, index, str(index), stamp, stamp)
     finally:
         proc.terminate()
         proc.wait()
         proc.stdout.close()
 
 
-def replay(replay_dir: Path, sequence: str, size: tuple[int, int]) -> Generator[Frame]:
-    """A replay file's frames, paced at its fps from the first, stamped index / fps."""
-    path = record_path(replay_dir, sequence)
+def replay_record(replay_dir: Path, sequence: str, size: tuple[int, int]) -> ReplayFile:
+    """``sequence``'s replay record, checked against its file and the frame size."""
+    path, yuv = record_path(replay_dir, sequence), yuv_path(replay_dir, sequence)
     if not path.exists():
         raise StartupError(f"no replay file {path} — run `python3 -m mlops_cv.edge.replay`")
     record = ReplayFile.model_validate_json(path.read_text())
@@ -78,12 +82,21 @@ def replay(replay_dir: Path, sequence: str, size: tuple[int, int]) -> Generator[
             f"{path} is {record.width}x{record.height}, frames are {size[0]}x{size[1]} — "
             "rerun `python3 -m mlops_cv.edge.replay`"
         )
-    shape = i420_shape(size)
+    rows, width = i420_shape(size)
+    if yuv.stat().st_size != len(record.frames) * rows * width:
+        raise StartupError(
+            f"{yuv} isn't its record's frames — rerun `python3 -m mlops_cv.edge.replay`"
+        )
+    return record
+
+
+def replay(replay_dir: Path, record: ReplayFile) -> Generator[Frame]:
+    """A replay file's frames, paced at its fps from the first."""
+    shape = i420_shape((record.width, record.height))
     start = time.monotonic()
-    with yuv_path(replay_dir, sequence).open("rb") as f:
+    with yuv_path(replay_dir, record.sequence).open("rb") as f:
         for index, name in enumerate(record.frames):
             buf = f.read(shape[0] * shape[1])
             time.sleep(max(0.0, start + index / record.fps - time.monotonic()))
-            yield Frame(
-                np.frombuffer(buf, np.uint8).reshape(shape), index, name, index / record.fps
-            )
+            i420 = np.frombuffer(buf, np.uint8).reshape(shape)
+            yield Frame(i420, index, name, index / record.fps, time.monotonic())

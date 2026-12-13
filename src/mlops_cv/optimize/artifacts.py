@@ -21,7 +21,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
 # What the NCNN runtime actually loads: the graph, its weights, and the class/imgsz metadata.
+def ncnn_dir_name(variant: Variant) -> str:
+    return f"{variant.name}_ncnn_model"
+
+
 NCNN_KEEP_SUFFIXES = (".param", ".bin")
 NCNN_KEEP_NAMES = ("metadata.yaml",)
 
@@ -91,7 +96,7 @@ def export_ncnn(weights: str | Path, variant: Variant, out_dir: str | Path) -> t
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    destination = out / f"{variant.name}_ncnn_model"
+    destination = out / ncnn_dir_name(variant)
     if destination.exists():
         shutil.rmtree(destination)
     shutil.move(str(produced), destination)

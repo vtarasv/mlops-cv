@@ -26,11 +26,13 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from mlops_cv.autolabel.labeler import Labels, annotation_lines, read_rgb
 from mlops_cv.config.settings import BoxFilter
+from mlops_cv.data import visdrone_vid as raw_vid
 from mlops_cv.data.convert_visdrone_vid import RAW_NAMES
 from mlops_cv.data.subset import IMAGES_DIRNAME
+from mlops_cv.evaluation import track_scores
 from mlops_cv.startup import StartupError, exits_on_startup_error
 from mlops_cv.tuning import common
-from mlops_cv.tuning.autolabel_visdrone_vid import EXPERIMENT, track_scores, tracks, visdrone_vid
+from mlops_cv.tuning.autolabel_visdrone_vid import EXPERIMENT, tracks, visdrone_vid
 from mlops_cv.tuning.autolabel_visdrone_vid.open_vocab import Detector, TrialLabeler
 from mlops_cv.tuning.autolabel_visdrone_vid.tracks import BOX_TRACKERS, Tracker
 
@@ -80,14 +82,14 @@ def params(config: LabelingConfig) -> dict[str, Any]:
     }
 
 
-def uncapped(images: list[visdrone_vid.Image], cap: int) -> list[str]:
+def uncapped(images: list[raw_vid.Image], cap: int) -> list[str]:
     """The images where no raw category has more than ``cap`` ground-truth boxes."""
     return [
         im.name for im in images if max(Counter(im.categories.tolist()).values(), default=0) <= cap
     ]
 
 
-def recall_ceiling(images: list[visdrone_vid.Image], cap: int) -> float:
+def recall_ceiling(images: list[raw_vid.Image], cap: int) -> float:
     """The recall left when each raw category keeps at most ``cap`` boxes per image."""
     counts = [n for im in images for n in Counter(im.categories.tolist()).values()]
     total = sum(counts)
@@ -95,7 +97,7 @@ def recall_ceiling(images: list[visdrone_vid.Image], cap: int) -> float:
 
 
 def scores(
-    images: list[visdrone_vid.Image],
+    images: list[raw_vid.Image],
     labels: list[Labels],
     data_yaml: Path,
     prefix: str,
@@ -106,7 +108,7 @@ def scores(
     from mlops_cv.tracking.metric_keys import metric_key
 
     rows = {im.name: lab.rows for im, lab in zip(images, labels, strict=True)}
-    detections = visdrone_vid.drop_all_ignored(rows, images)
+    detections = raw_vid.drop_all_ignored(rows, images)
     subset = set(uncapped(images, SUBSET_CAP))
     cap = f"gt/cap{SUBSET_CAP}"
     return (
@@ -124,11 +126,11 @@ def scores(
 
 
 def select_frames(
-    images: list[visdrone_vid.Image],
+    images: list[raw_vid.Image],
     sequences: Collection[str] | None,
     every: int | None,
     limit: int | None,
-) -> list[visdrone_vid.Image]:
+) -> list[raw_vid.Image]:
     """Only ``sequences``' frames, then every ``every``-th, then the first ``limit``."""
     if sequences:
         images = [im for im in images if im.sequence in sequences]
@@ -136,18 +138,18 @@ def select_frames(
 
 
 def subset_positions(
-    images: list[visdrone_vid.Image], frames: Mapping[str, Collection[int]]
+    images: list[raw_vid.Image], frames: Mapping[str, Collection[int]]
 ) -> list[int]:
     """The positions in ``images`` of the subset's frames, ``{sequence: frame indices}``."""
     return [i for i, im in enumerate(images) if im.frame in frames.get(im.sequence, ())]
 
 
-def ground_truth_labels(images: list[visdrone_vid.Image]) -> list[Labels]:
+def ground_truth_labels(images: list[raw_vid.Image]) -> list[Labels]:
     """Each frame's ground-truth boxes as detections at score 1.0, in merged classes."""
     out = []
     for im in images:
         xyxy = np.column_stack([im.boxes[:, :2], im.boxes[:, :2] + im.boxes[:, 2:]])
-        rows = np.column_stack([xyxy, np.ones(len(xyxy)), visdrone_vid.merged(im.categories)])
+        rows = np.column_stack([xyxy, np.ones(len(xyxy)), raw_vid.merged(im.categories)])
         labels = [RAW_NAMES[int(c)] for c in im.categories]
         out.append(Labels(rows.astype(np.float32), labels, {}, len(rows)))
     return out
@@ -183,7 +185,7 @@ def amortised_latency(labels: list[Labels], tracker: Tracker) -> dict[str, float
     return {metric_key(metric_key(LATENCY_PREFIX, s), "amortised_ms"): v for s, v in ms.items()}
 
 
-def write_annotations(out: Path, images: list[visdrone_vid.Image], labels: list[Labels]) -> None:
+def write_annotations(out: Path, images: list[raw_vid.Image], labels: list[Labels]) -> None:
     """The trial's boxes as one VisDrone-VID annotation file per sequence under ``out``."""
     lines: dict[str, list[str]] = defaultdict(list)
     for im, lab in zip(images, labels, strict=True):
@@ -200,7 +202,7 @@ def detections_store(runs_dir: Path, frames: str, config: LabelingConfig) -> Pat
     return runs_dir / "detections" / f"{frames}-{key}.npz"
 
 
-def save_detections(path: Path, images: list[visdrone_vid.Image], raw: list[Labels]) -> None:
+def save_detections(path: Path, images: list[raw_vid.Image], raw: list[Labels]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     arrays: dict[str, Any] = {
         "names": [im.name for im in images],
@@ -214,7 +216,7 @@ def save_detections(path: Path, images: list[visdrone_vid.Image], raw: list[Labe
     np.savez_compressed(path, **arrays)
 
 
-def load_detections(path: Path, images: list[visdrone_vid.Image]) -> list[Labels]:
+def load_detections(path: Path, images: list[raw_vid.Image]) -> list[Labels]:
     """``images``' stored boxes, with the detector latency they were measured at."""
     z = np.load(path)
     split = np.cumsum(z["counts"])[:-1]
@@ -232,7 +234,7 @@ def load_detections(path: Path, images: list[visdrone_vid.Image]) -> list[Labels
 
 def label_frames(
     config: LabelingConfig,
-    images: list[visdrone_vid.Image],
+    images: list[raw_vid.Image],
     device: str,
     store: Path | None = None,
 ) -> list[Labels]:
@@ -266,7 +268,7 @@ def label_frames(
 
 def label_sequences(
     config: LabelingConfig,
-    images: list[visdrone_vid.Image],
+    images: list[raw_vid.Image],
     device: str,
     detections: dict[str, list[Labels]],
     store: Path | None,
@@ -305,7 +307,7 @@ def run_trial(
     stage: str,
     name: str,
     config: LabelingConfig,
-    images: list[visdrone_vid.Image],
+    images: list[raw_vid.Image],
     split: str,
     full: bool,
     detections: dict[str, list[Labels]],
@@ -328,10 +330,8 @@ def run_trial(
         pairs = zip(images, labels, strict=True)
         # (n, 7) rows: x1 y1 x2 y2 conf class track-id
         rows = [(im, np.column_stack([lab.rows, np.asarray(lab.track_ids)])) for im, lab in pairs]
-        tracked = [visdrone_vid.drop_ignored(r, im) for im, r in rows]
-        in_subset = subset_positions(
-            images, visdrone_vid.subset_frames(settings.data.subset_dir, split)
-        )
+        tracked = [raw_vid.drop_ignored(r, im) for im, r in rows]
+        in_subset = subset_positions(images, raw_vid.subset_frames(settings.data.subset_dir, split))
         on_subset = {images[i].name: tracked[i][:, :6] for i in in_subset}
         metrics = (
             amortised_latency(labels, config.tracker)
@@ -377,12 +377,12 @@ def main(argv: list[str] | None = None) -> int:
             f"no {rule}: run python -m mlops_cv.tuning.autolabel_visdrone_vid.visdrone_vid"
         )
     full = args.limit is None and not args.sequences and args.every is None
-    frame_sets: dict[bool, list[visdrone_vid.Image]] = {}
+    frame_sets: dict[bool, list[raw_vid.Image]] = {}
 
-    def frames(clips: bool) -> list[visdrone_vid.Image]:
+    def frames(clips: bool) -> list[raw_vid.Image]:
         if clips not in frame_sets:
             data = settings.data
-            images = visdrone_vid.read_split(data.raw_dir, data.subset_dir, args.split, clips)
+            images = raw_vid.read_split(data.raw_dir, data.subset_dir, args.split, clips)
             frame_sets[clips] = select_frames(images, args.sequences, args.every, args.limit)
         return frame_sets[clips]
 

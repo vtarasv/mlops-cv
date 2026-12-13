@@ -163,6 +163,26 @@ resizes some frames one row differently from predict.
 Detections are keyed by bare file name, so a split whose file names repeat across directories (the
 demo store's `<seq>/0000001.jpg`) is rejected rather than scored with crossed detections.
 
+## Tracking scores
+
+`evaluation.track_scores` scores tracks (`(n, 7)` x1 y1 x2 y2 conf cls track_id rows per frame)
+against full-rate VisDrone-VID ground truth ([data.md](data.md#full-rate-sequences-with-track-ids))
+with TrackEval: HOTA (DetA, AssA), IDF1 and ID switches. Rows are split by merged class, each
+class scored by TrackEval's MOTChallenge adapter, and the classes combined det-averaged (counts
+summed), with each class's numbers reported beside the combined ones. Both sides go through the
+ignored-region rule first. Boxes of the raw `others` category are not scored and not ignored: a
+track on one is a false positive. Ground truth fed back as tracks scores 1.0.
+
+- `paired_bootstrap(baseline, candidate)`: Δ HOTA and Δ IDF1 with a 95 % interval, 1,000
+  resamples of the sequences, both sides on the same draw, each draw recombined by TrackEval's
+  own sequence combiner.
+- `time_to_track(images, tracks, fps)`: per ground-truth object, the seconds from its first
+  visible frame to the first frame a track of its class covers it at IoU ≥ 0.5; NaN for an object
+  no track ever covers.
+
+`trackeval==1.3.0` (`training` group) is built from a fork: TrackEval's own repository has no
+release and fails on numpy ≥ 1.24.
+
 ## Latency
 
 `latency/*` is a **stub**: it times single-image `model.predict()` calls (batch 1, including pre/

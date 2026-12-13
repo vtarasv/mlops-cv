@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 
 import numpy as np
+import pytest
+from pydantic import ValidationError
 
 from mlops_cv.tracking import edge_record
 
@@ -44,3 +46,57 @@ def test_package_versions_read_back_only_this_device() -> None:
         "optimize.measured.pi5": "true",
     }
     assert edge_record.package_versions(tags, "pi5") == {"ncnn": "1.0", "numpy": "2.4.6"}
+
+
+# The tracks dump: frame file name -> rows of x1 y1 x2 y2 conf cls track_id.
+GOLDEN_TRACKS = (
+    '{"uav0000009_03358_v_0000001.jpg": [[10.5, 20.25, 30.0, 40.75, 0.875, 1.0, 7.0]], '
+    '"uav0000009_03358_v_0000002.jpg": []}'
+)
+
+
+def test_tracks_dump_is_pinned_and_round_trips() -> None:
+    assert edge_record.tracks_path("pi5", "ncnn-fp16-640") == "edge/pi5/ncnn-fp16-640/tracks.json"
+    tracks = {
+        "uav0000009_03358_v_0000001.jpg": np.array([[10.5, 20.25, 30, 40.75, 0.875, 1, 7]]),
+        "uav0000009_03358_v_0000002.jpg": np.zeros((0, 7)),
+    }
+    assert json.dumps(edge_record.to_payload(tracks)) == GOLDEN_TRACKS
+    back = edge_record.tracks_from_payload(json.loads(GOLDEN_TRACKS))
+    assert back["uav0000009_03358_v_0000002.jpg"].shape == (0, 7)
+    np.testing.assert_array_equal(back["uav0000009_03358_v_0000001.jpg"][0, 6], 7)
+
+
+# One line of the per-shown-frame record, the same for replay and camera.
+GOLDEN_SHOWN = (
+    '{"frame":"uav0000009_03358_v_0000012.jpg","arrival_s":0.4,'
+    '"drawn":"uav0000009_03358_v_0000009.jpg","drawn_arrival_s":0.3,'
+    '"tracks":[[10.5,20.25,30.0,40.75,0.875,1.0,7.0]],"level":1}'
+)
+
+
+def test_shown_frame_record_is_pinned_and_round_trips() -> None:
+    assert (
+        edge_record.shown_path("pi5", "replay-ladder-on") == "edge/pi5/shown/replay-ladder-on.jsonl"
+    )
+    line = edge_record.ShownFrame(
+        frame="uav0000009_03358_v_0000012.jpg",
+        arrival_s=0.4,
+        drawn="uav0000009_03358_v_0000009.jpg",
+        drawn_arrival_s=0.3,
+        tracks=[[10.5, 20.25, 30, 40.75, 0.875, 1, 7]],
+        level=1,
+    )
+    assert line.model_dump_json() == GOLDEN_SHOWN
+    assert edge_record.ShownFrame.model_validate_json(GOLDEN_SHOWN) == line
+
+
+def test_a_frame_shown_without_boxes_names_no_drawn_frame() -> None:
+    """Before the first tracks, or while tracking is down: the video still shows the frame."""
+    blank = edge_record.ShownFrame(frame="12", arrival_s=1.0, level=2)
+    assert (blank.drawn, blank.drawn_arrival_s, blank.tracks) == (None, None, [])
+
+
+def test_a_level_off_the_ladder_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        edge_record.ShownFrame(frame="12", arrival_s=1.0, level=4)

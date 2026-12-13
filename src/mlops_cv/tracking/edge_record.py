@@ -1,7 +1,8 @@
-"""What the edge bench leaves on the record run for the desktop gate, and what the gate sets.
+"""What the edge device leaves on the record run for the desktop gate, and what the gate sets.
 
-The device logs a detections dump and its package-version tags; the desktop reads both back and,
-on a pass, sets the measured tag. Both halves build these names and payloads only through here.
+The device logs detections and tracks dumps, the per-shown-frame record and its package-version
+tags; the desktop reads them back and, on a pass, sets the measured tag. Both halves build these
+names and payloads only through here.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 import numpy as np
+from pydantic import BaseModel, Field
 
 from mlops_cv.tracking.metric_keys import OPTIMIZE_PREFIX
 
@@ -18,19 +20,45 @@ def detections_path(label: str, variant: str) -> str:
     return f"edge/{label}/{variant}/detections.json"
 
 
+def tracks_path(label: str, variant: str) -> str:
+    """The run-artifact path of one variant's tracks dump from one device."""
+    return f"edge/{label}/{variant}/tracks.json"
+
+
+def shown_path(label: str, name: str) -> str:
+    """The run-artifact path of one live run's per-shown-frame record (JSON lines)."""
+    return f"edge/{label}/shown/{name}.jsonl"
+
+
 def report_path(label: str) -> str:
     """The run-artifact path of the gate's per-device report."""
     return f"edge/{label}.md"
 
 
 def to_payload(detections: Mapping[str, np.ndarray]) -> dict[str, list[list[float]]]:
-    """``{frame file name: (n, 6) rows}`` -> the JSON-ready dump, full float32 precision."""
+    """``{frame file name: (n, 6|7) rows}`` -> the JSON-ready dump, full float32 precision."""
     return {name: np.asarray(rows, np.float32).tolist() for name, rows in detections.items()}
 
 
 def from_payload(payload: Mapping[str, list[list[float]]]) -> dict[str, np.ndarray]:
     """The dump read back: ``{frame file name: (n, 6) x1 y1 x2 y2 conf cls}``, source pixels."""
     return {name: np.asarray(rows, np.float32).reshape(-1, 6) for name, rows in payload.items()}
+
+
+def tracks_from_payload(payload: Mapping[str, list[list[float]]]) -> dict[str, np.ndarray]:
+    """The tracks dump read back: ``{frame file name: (n, 7) x1 y1 x2 y2 conf cls track_id}``."""
+    return {name: np.asarray(rows, np.float32).reshape(-1, 7) for name, rows in payload.items()}
+
+
+class ShownFrame(BaseModel):
+    """One frame the operator was shown, with the tracks drawn into it: one record line."""
+
+    frame: str  # replay: the frame file name; camera: its frame number
+    arrival_s: float  # the frame's monotonic arrival stamp
+    drawn: str | None = None  # the processed frame whose tracks were drawn; None: no boxes
+    drawn_arrival_s: float | None = None
+    tracks: list[list[float]] = []  # the drawn x1 y1 x2 y2 conf cls track_id rows
+    level: int = Field(ge=0, le=3)  # the degradation level, L0 normal to L3 camera lost
 
 
 def package_tag(label: str, package: str) -> str:

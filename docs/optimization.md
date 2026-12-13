@@ -141,7 +141,7 @@ describe the model itself (`train/*`, `val/*`, `test/*`, per-epoch `metrics/*`).
 
 Within the record run every reading is namespaced: `optimize/<variant>/mAP50-95`,
 `optimize/<variant>/latency/p50_ms`, `optimize/<variant>/speed/inference_ms`. A device's
-readings, accuracy and latency alike, sit under `optimize/<variant>/device/<label>/`.
+readings, accuracy, latency and tracking alike, sit under `optimize/<variant>/device/<label>/`.
 
 ## How it is measured
 

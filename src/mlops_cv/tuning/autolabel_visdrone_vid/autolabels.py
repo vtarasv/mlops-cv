@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from mlops_cv.autolabel.labeler import Labels, annotation_lines
+from mlops_cv.data import visdrone_vid as raw_vid
 from mlops_cv.data.convert_visdrone_vid import YOLO_NAMES, convert_sequence_text
 from mlops_cv.data.subset import IMAGES_DIRNAME, label_relpath
 from mlops_cv.startup import exits_on_startup_error
@@ -25,11 +26,11 @@ SPLIT = "train"
 LABELER_STAGE = Path("configs/tuning/autolabel-visdrone-vid/labeler.yaml")
 
 
-def yolo_labels(image: visdrone_vid.Image, labels: Labels) -> list[str]:
+def yolo_labels(image: raw_vid.Image, labels: Labels) -> list[str]:
     """One frame's auto-labels as ``label_clip`` writes them, through the rule, as YOLO lines."""
     lines = annotation_lines(image.frame, labels)
     xywh = np.array([line.split(",")[2:6] for line in lines], float).reshape(-1, 4)
-    keep = visdrone_vid.outside_ignored(xywh, image.ignored, image.width, image.height)
+    keep = raw_vid.outside_ignored(xywh, image.ignored, image.width, image.height)
     text = "\n".join(line for line, kept in zip(lines, keep, strict=True) if kept)
     boxes = convert_sequence_text(text, (image.width, image.height)).get(image.frame, [])
     return [box.to_line() for box in boxes]
@@ -47,10 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=settings.log_level.upper(), format="%(message)s")
     data = settings.data
     (config,) = label_eval.load_stage(LABELER_STAGE).values()
-    clips = visdrone_vid.read_split(data.raw_dir, data.subset_dir, SPLIT, clips=True)
+    clips = raw_vid.read_split(data.raw_dir, data.subset_dir, SPLIT, clips=True)
     store = label_eval.detections_store(settings.autolabel.runs_dir, f"{SPLIT}-clips", config)
     tracked, _ = label_eval.label_sequences(config, clips, settings.training.device, {}, store)
-    wanted = visdrone_vid.subset_frames(data.subset_dir, SPLIT)
+    wanted = raw_vid.subset_frames(data.subset_dir, SPLIT)
     frames = [
         (im, lab)
         for im, lab in zip(clips, tracked, strict=True)

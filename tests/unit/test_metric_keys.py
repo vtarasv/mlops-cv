@@ -191,3 +191,26 @@ def test_variant_headline_metrics_are_namespaced() -> None:
     out = headline_metrics(box, prefix=variant_prefix("trt-int8-320"))
     assert out["optimize/trt-int8-320/mAP50-95"] == 0.4
     assert not any(k.startswith(("test/", "val/", "train/")) for k in out)
+
+
+def test_tracking_keys_sit_under_the_variants_device_label() -> None:
+    from mlops_cv.tracking.metric_keys import (
+        FRAME_TO_TRACKS_RATE,
+        TRACKING_STAGES,
+        stage_latency_key,
+        time_to_track_key,
+        variant_device_tracking_prefix,
+    )
+
+    prefix = variant_device_tracking_prefix("ncnn-fp16-640", "pi5")
+    assert prefix == "optimize/ncnn-fp16-640/device/pi5/tracking"
+    assert metric_key(prefix, FRAME_TO_TRACKS_RATE) == (
+        "optimize/ncnn-fp16-640/device/pi5/tracking/frame_to_tracks_per_s"
+    )
+    assert time_to_track_key(prefix, "p95") == (
+        "optimize/ncnn-fp16-640/device/pi5/tracking/time_to_track/p95_s"
+    )
+    assert TRACKING_STAGES == ("decode", "preprocess", "inference", "nms", "tracker")
+    assert stage_latency_key("ncnn-fp16-640", "pi5", "tracker", "p50") == (
+        "optimize/ncnn-fp16-640/device/pi5/latency/tracker/p50_ms"
+    )

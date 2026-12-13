@@ -46,7 +46,7 @@ Once per card. Pick the OS:
   pulls any `opencv-python`). The venv is about 340 MB. Re-run both steps after a relock.
 
 Then copy the code, the test-split frames and, for tracking and replay, the raw test sequences
-(2.2 GB, 6,635 frames) from the desktop into `<dir>`: `/data/mlops-cv` on the edge image,
+(2.2 GB (M), 6,635 frames) from the desktop into `<dir>`: `/data/mlops-cv` on the edge image,
 `~/mlops-cv` on Raspberry Pi OS. Copy the code again after every change; a reflash wipes all of it.
 
 ```bash
@@ -94,17 +94,18 @@ within 0.5 pt (`OPTIMIZE__DEVICE_TOLERANCE_PT`); otherwise it exits 1. The run g
 `edge/pi5.md` report.
 
 **Tracking mode** (`--tracking`, on the edge image; `--threads`, default 4, sets ncnn's threads
-before the model loads) adds a pass over every frame of the 17 test sequences after the detection
-dump. Each sequence is decoded into memory ahead of timing, in chunks of at most 1.2 GB; decode is
-timed but left out of the rate. Each frame then goes through the tracking stage
-(`edge/tracker.py`: BGR→RGB and letterbox, inference, NMS at the tracker's confidence floor,
-ByteTrack) with timestamp = frame index ÷ 30 fps (VisDrone-VID publishes no rate, (A)). One
-ByteTrack per merged class, fresh per sequence, no camera-motion compensation, thresholds from
-`EDGE__TRACKER__*`: activation 0.6, high 0.6, IoU 0.1, floor 0.25, 2 updates to confirm, lost
-after 1 s (M: chosen on val at 30 Hz). The run gets `edge/<label>/<variant>/tracks.json`, a
-`timings.json` (per-frame ms per stage, SoC temperature and ARM clock at 1 Hz), stage p50/p95/p99
-under `.../latency/<stage>/*` and the frame-to-tracks rate under `.../tracking/*`. Stop
-`mlops-cv-edge` first; nothing else heavy may run. n640 `ncnn-fp16-640` takes about 9 min.
+before the model loads, for the whole bench) adds a pass over every frame of the 17 test sequences
+after the detection dump. Each sequence is decoded into memory before it is timed; decode is
+timed but left out of the frame-to-tracks rate. Frame timestamps are frame index ÷ 30 fps
+(VisDrone-VID publishes no rate, (A)). The tracker is `edge/tracker.py`: one ByteTrack per merged
+class, fresh per sequence, no camera-motion compensation, set by `EDGE__TRACKER__*`. Activation
+0.6, high 0.6 and IoU 0.1 with a 0.25 floor were chosen on val at 30 Hz (M); 2 updates to confirm
+and the 1 s lost budget are the library's defaults (D). The run gets
+`edge/<label>/<variant>/tracks.json`, a `timings.json` (per-frame ms per stage, SoC temperature
+and ARM clock at 1 Hz during the pass), stage p50/p95/p99 under `.../latency/<stage>/*` and the
+frame-to-tracks rate under `.../tracking/*`. The bench does no warm-up and checks no thermal
+plateau: a measurement session runs those around it. Stop `mlops-cv-edge` first; nothing else
+heavy may run.
 
 **Another device:** run the bench with `--device-label <label>` and the gate with
 `DEVICE_LABEL=<label>`. The bench decides the label (default `pi5`) and the gate can't relabel, so a
@@ -118,8 +119,8 @@ variant (no `--variants`) before gating.
 
 A test sequence replayed through the live application enters as the camera's frames do: one raw
 I420 file per sequence, 1280×720 (`EDGE__FRAME_SIZE`), frames back to back, in
-`EDGE__REPLAY_DIR` (`/data/replay`). Make them on the Pi from the raw sequences (about 9.2 GB for
-the split):
+`EDGE__REPLAY_DIR` (`/data/replay`). Make them on the Pi from the raw sequences (9.2 GB for the
+split, 4.5 min on the Pi 5 (M)):
 
 ```bash
 python3 -m mlops_cv.edge.replay
@@ -127,7 +128,7 @@ python3 -m mlops_cv.edge.replay
 
 Each `<sequence>.yuv` has a `<sequence>.json` beside it (`edge.replay.ReplayFile`): fps (30, (A)),
 the frame file names in order, and the source size. Frames are resized, not letterboxed (every
-test sequence is 16:9), so ground truth maps into the replay frame by
+test sequence is 16:9 (M)), so ground truth maps into the replay frame by
 `x · width / source_width`, `y · height / source_height`.
 
 ## Live view

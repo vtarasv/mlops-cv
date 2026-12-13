@@ -1,9 +1,4 @@
-"""The tracking stage: a detector's boxes on one frame -> confirmed tracks, by frame timestamp.
-
-ByteTrack from ``trackers`` (no torch), one instance per merged class, no camera-motion
-compensation. Both drivers call ``track``: the bench on every frame, the live application on the
-newest one.
-"""
+"""The tracking stage both drivers share: one frame -> its confirmed tracks (ByteTrack)."""
 
 from __future__ import annotations
 

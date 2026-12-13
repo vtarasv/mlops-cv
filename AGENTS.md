@@ -108,6 +108,8 @@ and payloads through the module, never by hand at a call site.
 - `tracking/data_version.py`: the dataset profile published as a data version.
 - `optimize/variants.py`: variant names and registry tag grammar (the Pi decodes these).
 - `orchestration/handoff.py`: DAG ↔ container argv and last-stdout-line JSON.
+- `edge/replay.py`: the replay files (`<sequence>.yuv` raw I420 + its `ReplayFile` record) that
+  the replay frame source reads.
 - `tracking/edge_record.py`: the edge device's detections and tracks dumps, per-shown-frame record,
   package-version tags and the gate's measured tag on the record run.
 - `streaming/messages.py`, `serving/schemas.py`: bus and HTTP schemas.

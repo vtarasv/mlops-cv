@@ -215,7 +215,7 @@ def test_tracking_mode_dumps_tracks_stage_timings_and_thermals(
     for stage in TRACKING_STAGES:
         assert stage_latency_key(variant, "pi5", stage, "p95") in mlflow.metrics
     rate = mlflow.metrics[
-        f"{variant_device_tracking_prefix(variant, 'pi5')}/{FRAME_TO_TRACKS_RATE}"
+        metric_key(variant_device_tracking_prefix(variant, "pi5"), FRAME_TO_TRACKS_RATE)
     ]
     total_s = sum(sum(timings.stages_ms[s]) for s in TRACKING_STAGES[1:]) / 1000
     assert rate == pytest.approx(2 / total_s)  # decode excluded

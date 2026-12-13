@@ -1,8 +1,7 @@
 """On-device half of the edge gate: latency and a detections dump per published NCNN variant.
 
 Torch-free: the variants run on `edge.runtime`, and the desktop scores the dumps
-(`python -m mlops_cv.optimize.edge_gate`). The tracking mode adds a tracks dump over every frame
-of the test sequences, with stage timings and thermals.
+(`python -m mlops_cv.optimize.edge_gate`).
 """
 
 from __future__ import annotations
@@ -52,7 +51,15 @@ SPLIT = "test"
 VAL_SETTINGS = {"conf": 0.001, "iou": 0.7, "max_det": 300, "multi_label": True}
 
 # Packages whose versions move the device's detections, tagged so a failed gate can be explained.
-VERSIONED_PACKAGES = ("ncnn", "numpy", "opencv-python", "opencv-python-headless")
+VERSIONED_PACKAGES = (
+    "ncnn",
+    "numpy",
+    "opencv-python",
+    "opencv-python-headless",
+    "scipy",
+    "supervision",
+    "trackers",
+)
 
 # Decoded frames held at once: the largest test sequence decodes to 3.3 GB.
 CHUNK_BYTES = 1.2e9
@@ -127,8 +134,7 @@ def _read(path: Path) -> tuple[np.ndarray, float]:
 def tracking_pass(
     detector: Detector, sequences: list[Path], settings: EdgeTrackerSettings
 ) -> tuple[dict[str, np.ndarray], dict[str, list[float]]]:
-    """Every frame of ``sequences``, decoded ahead in chunks: tracks per frame file name, and
-    per-frame ms per stage. Timestamps are frame index / FPS, one fresh tracker per sequence."""
+    """Every frame, decoded a chunk ahead: tracks per frame file name, per-frame ms per stage."""
     tracks: dict[str, np.ndarray] = {}
     ms: dict[str, list[float]] = {stage: [] for stage in TRACKING_STAGES}
     with ThreadPoolExecutor(DECODE_THREADS) as pool:

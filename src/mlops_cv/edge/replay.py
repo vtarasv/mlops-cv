@@ -1,10 +1,4 @@
-"""Replay files: each test sequence as one raw I420 file at the camera's frame size, read like it.
-
-Beside each ``<sequence>.yuv`` (frames back to back, ``width * height * 3 / 2`` bytes each) a
-``<sequence>.json`` records the frame rate, the frame names and the resize from the source frames,
-so ground truth maps into the replay frame by ``x * width / source_width`` (and likewise for y).
-Run on the device: ``python -m mlops_cv.edge.replay``.
-"""
+"""Replay files: each test sequence as raw I420 at the camera's frame size (docs/edge.md)."""
 
 from __future__ import annotations
 
@@ -56,9 +50,12 @@ def convert(seq_dir: Path, replay_dir: Path, size: tuple[int, int]) -> ReplayFil
         if bgr is None:
             raise ValueError(f"cannot decode {path}")
         source_shapes.add(bgr.shape[:2])
-        return cv2.cvtColor(
-            cv2.resize(bgr, size, interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2YUV_I420
+        # INTER_AREA enlarges blockily; four test sequences are smaller than the camera frame.
+        shrink = bgr.shape[1] >= size[0]
+        resized = cv2.resize(
+            bgr, size, interpolation=cv2.INTER_AREA if shrink else cv2.INTER_LINEAR
         )
+        return cv2.cvtColor(resized, cv2.COLOR_BGR2YUV_I420)
 
     replay_dir.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(4) as pool, yuv_path(replay_dir, seq_dir.name).open("wb") as f:

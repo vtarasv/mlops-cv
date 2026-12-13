@@ -62,3 +62,27 @@ def test_main_refuses_missing_sequences_with_the_fix(tmp_path, monkeypatch, capl
     with caplog.at_level("ERROR"):
         assert replay.main() == 2
     assert "rsync" in caplog.text
+
+
+GOLDEN_RECORD = (
+    '{"sequence":"uav0000009_03358_v","fps":30.0,"width":1280,"height":720,'
+    '"source_width":1360,"source_height":765,"frames":["uav0000009_03358_v_0000001.jpg"]}'
+)
+
+
+def test_the_replay_record_is_pinned() -> None:
+    """The replay frame source reads these files: their names and record are a contract."""
+    from pathlib import Path
+
+    assert replay.yuv_path(Path("/data/replay"), SEQ) == Path(f"/data/replay/{SEQ}.yuv")
+    assert replay.record_path(Path("/data/replay"), SEQ) == Path(f"/data/replay/{SEQ}.json")
+    record = replay.ReplayFile(
+        sequence=SEQ,
+        fps=30,
+        width=1280,
+        height=720,
+        source_width=1360,
+        source_height=765,
+        frames=[f"{SEQ}_0000001.jpg"],
+    )
+    assert record.model_dump_json() == GOLDEN_RECORD

@@ -109,6 +109,8 @@ def tracking_loop(
     while True:
         got = slot.newest(after=last)
         if got is None:
+            if not multiprocessing.parent_process().is_alive():  # type: ignore[union-attr]
+                return  # a killed video process feeds no more frames
             time.sleep(POLL_S)
             continue
         frame, last, stamp = got
@@ -163,8 +165,8 @@ class Tracking:
                     got.append(self.conn.recv())
             except EOFError:
                 pass
-            if self.process.exitcode is not None:
-                logger.warning(f"tracking process exited ({self.process.exitcode}), respawn in 1 s")
+            if (code := self.process.exitcode) is not None:
+                logger.warning(f"tracking process exited ({code}), respawn in {RESPAWN_S} s")
                 self._end()
                 self.respawn_at = time.monotonic() + RESPAWN_S
         elif time.monotonic() >= self.respawn_at:

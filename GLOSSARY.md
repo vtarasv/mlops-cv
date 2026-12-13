@@ -473,6 +473,16 @@ _Avoid_: keyframe, key frame (that is the auto-labeler's detector frame), I-fram
 The time between two IDR frames in the encoded video.
 _Avoid_: key-frame interval (that is the auto-labeler's), GOP size
 
+**Degradation ladder**:
+The ordered degradation levels the edge device steps through as compute, the camera or the link
+fail. Each level states what still works, a trigger down and a condition up.
+_Avoid_: ladder (alone; that is the variant ladder), fallback modes
+
+**Degradation level**:
+One step of the degradation ladder: L0 normal, L1 reduced detector, L2 tracking down, L3 camera
+lost.
+_Avoid_: mode, rung, state
+
 **Frame-to-tracks rate**:
 How many frames per second the edge device turns into tracks, counted from a frame entering the
 pipeline to its tracks leaving the tracker. It is the speed two pipelines are compared on.

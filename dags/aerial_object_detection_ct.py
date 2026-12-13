@@ -1,5 +1,5 @@
 """Continuous-training DAGs, one per deployment target (server, edge): ensure data -> profile ->
-validate -> train -> evaluate -> gate -> optimize -> promote/skip.
+validate -> per model line: train -> evaluate -> gate -> optimize -> promote/skip.
 
 Thin orchestration over ``mlops_cv``: decisions run in-process (pure code), the heavy work runs
 in ``DockerOperator`` containers on the shared platform network — GPU train/eval in the train
@@ -11,7 +11,8 @@ the DAG builds each container's command there, ``train`` replies with a ``TrainH
 line (its last stdout line = XCom), and ``evaluate`` logs test metrics + report + visuals
 onto the same training run and replies with the ``GateVerdict`` line the branch decides
 on. On a gate pass the challenger's serving variants are built and benchmarked (``optimize``),
-then it is promoted to the target's ``champion`` registry alias — only a servable version is.
+then it is promoted to its model line's champion alias — only a servable version is. The lines
+are the target's serving configuration (``Settings.lines``), one chain each.
 The GPU tasks of both DAGs share the 1-slot ``gpu`` pool: two trainings at once spill label
 assignment onto the CPU.
 """
@@ -26,12 +27,13 @@ from pathlib import Path
 import pendulum
 from airflow.providers.docker.operators.docker import DockerOperator
 from airflow.providers.standard.operators.empty import EmptyOperator
-from airflow.sdk import Asset, Param, dag, task
+from airflow.sdk import Asset, Param, TaskGroup, dag, task
 from docker.types import DeviceRequest, Mount
 
+from mlops_cv.config import get_settings
 from mlops_cv.data.subset import demo_store_present
 from mlops_cv.data.validate import DatasetValidationError, validate_dataset
-from mlops_cv.optimize.variants import EDGE, HEADS, ONE_TO_MANY, SERVER, TARGETS
+from mlops_cv.optimize.variants import HEADS, ONE_TO_MANY, TARGETS
 from mlops_cv.orchestration.handoff import (
     GateVerdict,
     TrainHandoff,
@@ -63,9 +65,6 @@ HOST_USERNAME = os.environ["HOST_USERNAME"]
 WEIGHTS_DIR = str(Path(WEIGHTS).parent)  # mount the dir: the file only exists after 1st download
 
 NEW_DATA_ASSET = Asset("new-training-data")
-
-# Each target's default YOLO26 size (training's TARGET_MODELS, pinned by the DAG tests).
-DEFAULT_SIZE = {SERVER: "m", EDGE: "n"}
 
 # Joins after a branch: run when nothing failed and at least one upstream path was followed.
 JOIN_RULE = "none_failed_min_one_success"
@@ -127,11 +126,9 @@ _CPU_DOCKER_COMMON = {
 }
 
 
-def _params(target: str) -> dict[str, Param]:
-    """The trigger form: static defaults per target (a param default cannot follow another)."""
+def _params() -> dict[str, Param]:
+    """The trigger form; the lines trained are the serving configuration, not a form choice."""
     return {
-        "model": Param(DEFAULT_SIZE[target], type="string", enum=["n", "s", "m"]),
-        "imgsz": Param(1280, type="integer", enum=[640, 960, 1280], description="train + export"),
         "head": Param(
             ONE_TO_MANY,
             type="string",
@@ -160,7 +157,7 @@ def ct_dag(target: str) -> None:
         start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
         catchup=False,
         max_active_runs=1,  # one CT cycle at a time; raise in outside of local-dev
-        params=_params(target),
+        params=_params(),
         tags=["continuous-training", "yolo", "mlflow", target],
     )
     def aerial_object_detection_ct() -> None:
@@ -208,71 +205,79 @@ def ct_dag(target: str) -> None:
             logger.info(report.summary())
             return report.summary()
 
-        train = DockerOperator(
-            task_id="train",
-            command=train_cmd(
-                target=target,
-                model="{{ params.model }}",
-                imgsz="{{ params.imgsz }}",
-                epochs="{{ params.epochs }}",
-                batch="{{ params.batch }}",
-            ),
-            **{**_GPU_DOCKER_COMMON, "execution_timeout": timedelta(hours=3)},
-        )
+        def line_chain(validated: object, model: str, imgsz: int) -> None:
+            """train -> evaluate -> gate -> optimize -> promote for one model line."""
+            group = f"{model}-{imgsz}"
+            with TaskGroup(group_id=group):
+                train = DockerOperator(
+                    task_id="train",
+                    command=train_cmd(
+                        target=target,
+                        model=model,
+                        imgsz=imgsz,
+                        epochs="{{ params.epochs }}",
+                        batch="{{ params.batch }}",
+                    ),
+                    **{**_GPU_DOCKER_COMMON, "execution_timeout": timedelta(hours=3)},
+                )
 
-        @task
-        def parse_train_output(raw: str) -> dict[str, str]:
-            """Parse train's handoff line into the XCom dict downstream tasks template against."""
-            return TrainHandoff.parse(raw).model_dump()
+                @task
+                def parse_train_output(raw: str) -> dict[str, str]:
+                    """Parse train's handoff line into the XCom dict downstream tasks template."""
+                    return TrainHandoff.parse(raw).model_dump()
 
-        _run_id = "{{ ti.xcom_pull(task_ids='parse_train_output')['run_id'] }}"
-        _head = "{{ params.head }}"
-        evaluate = DockerOperator(
-            task_id="evaluate",
-            command=evaluate_cmd(run_id=_run_id, target=target, head=_head),
-            **_GPU_DOCKER_COMMON,
-        )
+                run_id = f"{{{{ ti.xcom_pull(task_ids='{group}.parse_train_output')['run_id'] }}}}"
+                head = "{{ params.head }}"
+                evaluate = DockerOperator(
+                    task_id="evaluate",
+                    command=evaluate_cmd(run_id=run_id, target=target, head=head),
+                    **_GPU_DOCKER_COMMON,
+                )
 
-        @task.branch
-        def gate(verdict_line: str) -> str:
-            """Champion/challenger decision on evaluate's verdict — pure parsing, no MLflow."""
-            verdict = GateVerdict.parse(verdict_line)
-            logger.info(
-                f"gate: passed={verdict.passed} candidate={verdict.candidate_primary} "
-                f"champion={verdict.champion_primary}"
-            )
-            return "optimize" if verdict.passed else "skip_promotion"
+                @task.branch
+                def gate(verdict_line: str) -> str:
+                    """Champion/challenger decision on evaluate's verdict: pure parsing."""
+                    verdict = GateVerdict.parse(verdict_line)
+                    logger.info(
+                        f"gate {group}: passed={verdict.passed} "
+                        f"candidate={verdict.candidate_primary} "
+                        f"champion={verdict.champion_primary}"
+                    )
+                    return f"{group}.optimize" if verdict.passed else f"{group}.skip_promotion"
 
-        optimize = DockerOperator(
-            task_id="optimize",
-            command=optimize_cmd(run_id=_run_id, target=target, head=_head),
-            **_OPTIMIZE_DOCKER,
-        )
+                optimize = DockerOperator(
+                    task_id="optimize",
+                    command=optimize_cmd(run_id=run_id, target=target, head=head),
+                    **_OPTIMIZE_DOCKER,
+                )
 
-        @task
-        def promote(train_info: dict[str, str]) -> None:
-            """Point the target's champion alias at the challenger (gate passed, variants built)."""
-            from mlops_cv.config import get_settings
-            from mlops_cv.evaluation.gate import promote as set_champion_alias
+                @task
+                def promote(train_info: dict[str, str]) -> None:
+                    """Move the line's champion alias to the gate-passed, optimized challenger."""
+                    from mlops_cv.evaluation.gate import promote as set_champion_alias
 
-            set_champion_alias(get_settings(), train_info["version"], target)
+                    set_champion_alias(get_settings(), train_info["version"], target)
+
+                info = parse_train_output(train.output)  # type: ignore[arg-type]
+                verdict = gate(evaluate.output)  # type: ignore[arg-type]
+                promoted = promote(info)  # type: ignore[arg-type]
+                skipped = EmptyOperator(task_id="skip_promotion")
+
+                validated >> train
+                info >> evaluate
+                verdict >> [optimize, skipped]
+                optimize >> promoted
 
         subset_choice = check_subset()
         profiled_choice = check_profiled()
         validated = validate_data()
-        info = parse_train_output(train.output)  # type: ignore[arg-type]
-        verdict = gate(evaluate.output)  # type: ignore[arg-type]
-        promoted = promote(info)  # type: ignore[arg-type]
-        skipped = EmptyOperator(task_id="skip_promotion")
 
         subset_choice >> [build_subset, profiled_choice]
         build_subset >> profiled_choice
         profiled_choice >> [profile, validated]
         profile >> validated
-        validated >> train
-        info >> evaluate
-        verdict >> [optimize, skipped]
-        optimize >> promoted
+        for line in get_settings().lines(target):
+            line_chain(validated, line.model, line.imgsz)
 
     aerial_object_detection_ct()
 

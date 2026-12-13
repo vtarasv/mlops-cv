@@ -14,7 +14,7 @@ from mlops_cv.startup import StartupError
 from mlops_cv.tracking import champion
 
 NAME = "aerial-object-detector-server"
-SERVER_ALIAS = "champion-yolo26m-1280"  # the server's served line until settings name it
+SERVER_ALIAS = "champion-yolo26m-1280"  # the server's served line
 
 
 # --- the alias grammar ---
@@ -29,7 +29,7 @@ def test_uri_addresses_the_served_lines_champion() -> None:
     assert champion.uri(Settings(), "server") == f"models:/{NAME}@{SERVER_ALIAS}"
     assert (
         champion.uri(Settings(), "edge")
-        == "models:/aerial-object-detector-edge@champion-yolo26n-1280"
+        == "models:/aerial-object-detector-edge@champion-yolo26n-640"
     )
 
 
@@ -119,9 +119,9 @@ def test_a_training_run_that_is_gone_is_a_named_refusal(registry) -> None:
 
 def test_each_target_resolves_its_own_registered_model(registry) -> None:
     """A challenger is only ever compared with its own target's champion."""
-    registry.promote(version="3", alias="champion-yolo26n-1280")
+    registry.promote(version="3", alias="champion-yolo26n-640")
     champion.resolve(Settings(), target="edge", registry=registry)
-    assert registry.asked == [("alias", "aerial-object-detector-edge", "champion-yolo26n-1280")]
+    assert registry.asked == [("alias", "aerial-object-detector-edge", "champion-yolo26n-640")]
 
 
 # --- the training imgsz ---

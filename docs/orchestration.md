@@ -20,16 +20,18 @@ flowchart LR
     cp -->|stale| pf["profile<br/>(Beam, CPU container)"]
     cp -->|current| v["validate_data"]
     pf --> v
-    v --> t["train (GPU container)"]
-    t --> p["parse_train_output"] --> e["evaluate (GPU container)"]
-    e --> g{"gate"}
-    g -->|passed| op["optimize (GPU container)"]
-    g -->|lost| sk["skip_promotion"]
-    op --> pr["promote"]
+    subgraph line["per model line: &lt;model&gt;-&lt;imgsz&gt;.*"]
+      t["train (GPU container)"] --> p["parse_train_output"] --> e["evaluate (GPU container)"]
+      e --> g{"gate"}
+      g -->|passed| op["optimize (GPU container)"]
+      g -->|lost| sk["skip_promotion"]
+      op --> pr["promote"]
+    end
+    v --> t
   end
   t -->|"run + registered version"| mlflow[("MLflow")]
   e -->|"test metrics · report · visuals<br/>onto the same run"| mlflow
-  pr -->|champion alias| mlflow
+  pr -->|line's champion alias| mlflow
   op -->|"serving variants + report<br/>onto a child of the training run"| mlflow
 ```
 
@@ -110,6 +112,12 @@ Every task is a thin wrapper over `mlops_cv` code — the DAG contains orchestra
    images; statistical flags are informational rows in the quality report.
 5. **`validate_data`** (in-process) — `validate_dataset(...)` fails fast on schema/value skew
    before any GPU time is spent.
+
+Steps 6–11 run once per model line the target's serving configuration names
+(`Settings.lines`: the server's served line; the edge's served and fallback lines), each in a
+task group named after the line (`yolo26n-640.train`, …) and gated against that line's own
+champion. Changing the lines is a setting and a restart of the Airflow stack, never a promotion.
+
 6. **`train`** (`DockerOperator`, GPU) — `python -m mlops_cv.training` in the
    `mlops-cv-train` image: trains, logs to MLflow, registers a challenger version. Its last
    stdout line — the `TrainHandoff` line `{"version", "run_id"}` — becomes the task's XCom.
@@ -133,23 +141,20 @@ Every task is a thin wrapper over `mlops_cv` code — the DAG contains orchestra
 
 ### Params, pool and timeouts
 
-Each DAG's trigger form takes these params. JSON-schema enums make the form reject anything
-else. Defaults are static per DAG (one param's default can't follow another's), which is why
-the target is a DAG and not a param.
+Each DAG's trigger form takes these params; JSON-schema enums make the form reject anything
+else. The model size and imgsz are not params: the serving configuration's lines set them.
 
-| Param | Values | Server default | Edge default |
-|---|---|---|---|
-| `model` | `n`, `s`, `m` (YOLO26 size) | `m` | `n` |
-| `imgsz` | 640, 960, 1280 (training and export) | 1280 | 1280 |
-| `head` | `one-to-one`, `one-to-many` | `one-to-many` | `one-to-many` |
-| `epochs` | integer ≥ 1 | 30 | 30 |
-| `batch` | integer, -1 = ultralytics autobatch | -1 | -1 |
+| Param | Values | Default |
+|---|---|---|
+| `head` | `one-to-one`, `one-to-many` | `one-to-many` |
+| `epochs` | integer ≥ 1 | 30 |
+| `batch` | integer, -1 = ultralytics autobatch | -1 |
 
 `head` reaches only evaluate (the head it scores) and optimize (the head it exports). The edge's
 NCNN always runs one-to-many, and the run's `eval.head` tag records that. Evaluate and optimize
 read imgsz from the training run. Seed, optimizer, augmentation and `nbs` stay fixed in code.
 
-`train`, `evaluate` and `optimize` of both DAGs share the 1-slot `gpu` pool, which
+`train`, `evaluate` and `optimize` of every line in both DAGs share the 1-slot `gpu` pool, which
 `airflow-init` creates. Two local trainings at once spill label assignment onto the CPU and run about
 much slower.
 

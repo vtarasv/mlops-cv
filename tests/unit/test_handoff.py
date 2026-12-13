@@ -90,7 +90,7 @@ def test_best_weights_uri() -> None:
 def test_train_cmd_parses_with_real_parser() -> None:
     from mlops_cv.training.train import build_parser
 
-    cmd = train_cmd(target="edge", model="s", imgsz=960, epochs=7, batch=-1)
+    cmd = train_cmd(target="edge", model="yolo26s", imgsz=960, epochs=7, batch=-1)
     assert cmd[:3] == ["python", "-m", "mlops_cv.training"]
     args = build_parser(_settings()).parse_args(cmd[3:])
     assert (args.target, args.model, args.imgsz, args.epochs, args.batch) == (
@@ -106,13 +106,12 @@ def test_train_cmd_passes_jinja_through() -> None:
     # The DAG hands Airflow templates as values; the builder must not mangle them.
     cmd = train_cmd(
         target="server",
-        model="{{ params.model }}",
+        model="yolo26m",
         imgsz=1280,
         epochs="{{ params.epochs }}",
         batch=-1,
     )
     assert "{{ params.epochs }}" in cmd
-    assert "yolo26{{ params.model }}" in cmd
 
 
 def test_evaluate_cmd_parses_with_real_parser() -> None:

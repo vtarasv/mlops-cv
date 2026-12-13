@@ -39,6 +39,10 @@ x-airflow-common: &airflow-common
     # Wiring the CT DAG reads at parse time (dag-processor) and task time (scheduler).
     # Required values come from the root .env via `make airflow-up`; export them to run compose direct.
     HOST_RAW_DIR: ${HOST_RAW_DIR}
+    # The serving configuration's lines: one CT chain each (empty = the Settings default).
+    SERVING__SERVED_LINE: ${SERVING__SERVED_LINE:-}
+    EDGE__SERVED_LINE: ${EDGE__SERVED_LINE:-}
+    EDGE__FALLBACK_LINE: ${EDGE__FALLBACK_LINE:-}
     HOST_SUBSET_DIR: ${HOST_SUBSET_DIR:?set DATA__SUBSET_DIR in the root .env (or export HOST_SUBSET_DIR)}
     HOST_WEIGHTS: ${HOST_WEIGHTS:?set TRAINING__WEIGHTS (absolute path) in the root .env (or export HOST_WEIGHTS)}
     BEAM_IMAGE: ${BEAM_IMAGE:?run via make airflow-up (or export BEAM_IMAGE)}

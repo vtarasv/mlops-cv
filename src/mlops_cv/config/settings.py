@@ -8,12 +8,21 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from mlops_cv.data.convert_visdrone_vid import CLASS_MERGE, RAW_NAMES, YOLO_NAMES
+from mlops_cv.optimize.variants import EDGE
 
 
 class DataSettings(BaseModel):
@@ -24,11 +33,33 @@ class DataSettings(BaseModel):
     dataset_yaml: Path = Path("configs/datasets/VisDrone-VID-merged.yaml")
 
 
+# The YOLO26 sizes this repo trains.
+MODELS = ("yolo26n", "yolo26s", "yolo26m")
+
+
 class ModelLine(NamedTuple):
     """A model size at one imgsz on a deployment target: versions compete only within a line."""
 
     model: str  # e.g. "yolo26n"
     imgsz: int
+
+
+def _parse_line(value: Any) -> Any:
+    """``"yolo26n@640"`` -> ``("yolo26n", 640)``: a line as an env var or ``.env`` sets it."""
+    if isinstance(value, str):
+        model, _, imgsz = value.partition("@")
+        return (model, int(imgsz))
+    return value
+
+
+def _known_line(line: ModelLine) -> ModelLine:
+    if line.model not in MODELS or line.imgsz <= 0:
+        raise ValueError(f"not a model line: {line.model}@{line.imgsz} (models: {MODELS})")
+    return line
+
+
+# Set as ``<model>@<imgsz>``; NoDecode keeps pydantic-settings from reading it as JSON.
+Line = Annotated[ModelLine, NoDecode, BeforeValidator(_parse_line), AfterValidator(_known_line)]
 
 
 class MlflowSettings(BaseModel):
@@ -51,7 +82,6 @@ class TrainingSettings(BaseModel):
 
     weights: str = "yolo26s.pt"  # its directory is the pretrained-weights cache
     epochs: int = 30
-    imgsz: int = 1280
     batch: int = -1  # -1 = ultralytics autobatch; the resolved value is logged as a run param
     nbs: int = 64  # nominal batch size -> accumulate = round(nbs / batch) for the small VRAM budget
     patience: int = 20
@@ -96,12 +126,26 @@ class OptimizeSettings(BaseModel):
 
 
 class ServingSettings(BaseModel):
-    """The HTTP detection service: where it listens and how it answers by default."""
+    """The server's serving configuration and the HTTP detection service's answers."""
 
+    served_line: Line = ModelLine("yolo26m", 1280)
     host: str = "0.0.0.0"
     port: int = 8000
     conf_threshold: float = 0.25  # default detection confidence floor
     max_inflight: int = Field(default=2, ge=1)  # detects at once, per service or consumer
+
+
+class EdgeSettings(BaseModel):
+    """The edge device's serving configuration (docs/projects/edge-tracking/)."""
+
+    served_line: Line = ModelLine("yolo26n", 640)
+    fallback_line: Line = ModelLine("yolo26n", 320)  # what the device drops to under load
+
+    @model_validator(mode="after")
+    def _two_lines(self) -> EdgeSettings:
+        if self.fallback_line == self.served_line:
+            raise ValueError(f"the fallback line is the served line ({self.served_line})")
+        return self
 
 
 GDINO_B = "IDEA-Research/grounding-dino-base"
@@ -194,6 +238,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         env_nested_delimiter="__",
+        env_ignore_empty=True,  # an unset value forwarded by compose as "" keeps the default
         case_sensitive=False,
         use_enum_values=True,
         extra="ignore",
@@ -207,7 +252,18 @@ class Settings(BaseSettings):
     monitoring: MonitoringSettings = MonitoringSettings()
     optimize: OptimizeSettings = OptimizeSettings()
     serving: ServingSettings = ServingSettings()
+    edge: EdgeSettings = EdgeSettings()
     autolabel: AutolabelSettings = AutolabelSettings()
+
+    def lines(self, target: str) -> tuple[ModelLine, ...]:
+        """The model lines ``target`` serves, served line first: CT trains and gates each."""
+        if target == EDGE:
+            return (self.edge.served_line, self.edge.fallback_line)
+        return (self.serving.served_line,)
+
+    def served_line(self, target: str) -> ModelLine:
+        """The line ``target`` serves: its champion is the one its services resolve."""
+        return self.lines(target)[0]
 
 
 def load_settings(base_dir: str | Path = ".") -> Settings:

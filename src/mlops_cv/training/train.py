@@ -20,8 +20,9 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from mlops_cv.config import Settings, get_settings
+from mlops_cv.config.settings import MODELS
 from mlops_cv.data.subset import dataset_yaml
-from mlops_cv.optimize.variants import EDGE, SERVER, TARGETS
+from mlops_cv.optimize.variants import SERVER, TARGETS
 from mlops_cv.orchestration.handoff import BEST_WEIGHTS_RELPATH, TrainHandoff
 from mlops_cv.tracking import client, data_version
 from mlops_cv.training.callbacks import log_batch_params, log_per_class
@@ -32,11 +33,6 @@ if TYPE_CHECKING:
     from mlflow import ActiveRun
 
 logger = logging.getLogger(__name__)
-
-MODELS = ("yolo26n", "yolo26s", "yolo26m")
-
-# Each deployment target's production default size (docs/tuning/yolo26-visdrone-vid.md).
-TARGET_MODELS = {SERVER: "yolo26m", EDGE: "yolo26n"}
 
 # A trial's final val and latency both read this split.
 TRIAL_SPLIT = "val"
@@ -59,11 +55,11 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
         "--target",
         choices=TARGETS,
         default=SERVER,
-        help="deployment target: picks the registered model and the default --model",
+        help="deployment target: picks the registered model and the default line",
     )
-    p.add_argument("--model", choices=MODELS, default=None, help="default: the target's size")
+    p.add_argument("--model", choices=MODELS, default=None, help="default: the served line's")
     p.add_argument("--epochs", type=int, default=t.epochs)
-    p.add_argument("--imgsz", type=int, default=t.imgsz)
+    p.add_argument("--imgsz", type=int, default=None, help="default: the served line's")
     p.add_argument("--batch", type=int, default=t.batch, help="-1 = ultralytics autobatch")
     p.add_argument("--device", default=t.device)
     p.add_argument("--no-amp", dest="amp", action="store_false", help="disable AMP (fp32 fallback)")
@@ -138,11 +134,19 @@ def _register_model(run: ActiveRun, name: str) -> str:
     return version.version
 
 
+def parse_args(settings: Settings, argv: list[str] | None = None) -> argparse.Namespace:
+    """The CLI's arguments, ``--model`` / ``--imgsz`` defaulting to the target's served line."""
+    args = build_parser(settings).parse_args(argv)
+    served = settings.served_line(args.target)
+    args.model = args.model or served.model
+    args.imgsz = args.imgsz or served.imgsz
+    return args
+
+
 def main(argv: list[str] | None = None) -> int:
     settings = get_settings()
     logging.basicConfig(level=settings.log_level.upper(), format="%(message)s")
-    args = build_parser(settings).parse_args(argv)
-    args.model = args.model or TARGET_MODELS[args.target]
+    args = parse_args(settings, argv)
 
     mlflow = client.connect(settings)
 

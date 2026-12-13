@@ -23,17 +23,10 @@ def alias(line: ModelLine) -> str:
     return f"champion-{line.model}-{line.imgsz}"
 
 
-def served_line(settings: Settings, target: str) -> ModelLine:
-    """The line ``target`` serves: the one its champion is resolved through."""
-    from mlops_cv.training.train import TARGET_MODELS
-
-    return ModelLine(TARGET_MODELS[target], settings.training.imgsz)
-
-
 def uri(settings: Settings, target: str) -> str:
     """``target``'s served-line champion as a registry ref: ``models:/<model>@<alias>``."""
     return (
-        f"models:/{settings.mlflow.registered_model(target)}@{alias(served_line(settings, target))}"
+        f"models:/{settings.mlflow.registered_model(target)}@{alias(settings.served_line(target))}"
     )
 
 
@@ -54,7 +47,7 @@ def resolve(
     from mlflow.exceptions import MlflowException
 
     name = settings.mlflow.registered_model(target)
-    line_alias = alias(line or served_line(settings, target))
+    line_alias = alias(line or settings.served_line(target))
     reg = client.registry(settings, injected=registry)
     try:
         if version:

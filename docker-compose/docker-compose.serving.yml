@@ -31,6 +31,7 @@ services:
     environment:
       # The only credential the client needs — artifacts are proxied by the tracking server.
       MLFLOW__TRACKING_URI: http://mlflow:${MLFLOW_PORT}
+      SERVING__SERVED_LINE: ${SERVING__SERVED_LINE:-}  # whose champion it resolves
       # The app binds what it is told, so the port below is one value, not a convention.
       SERVING__PORT: ${SERVING_PORT}
     ports:
@@ -60,6 +61,7 @@ services:
     image: ${STREAM_IMAGE:?run via make serving-up (or export STREAM_IMAGE)}
     environment:
       MLFLOW__TRACKING_URI: http://mlflow:${MLFLOW_PORT}
+      SERVING__SERVED_LINE: ${SERVING__SERVED_LINE:-}  # whose champion it resolves
       STREAMING__BOOTSTRAP_SERVERS: redpanda:9092
     deploy:
       replicas: ${INFERENCE_REPLICAS:-1}
@@ -88,6 +90,7 @@ services:
     container_name: drift-monitor
     environment:
       MLFLOW__TRACKING_URI: http://mlflow:${MLFLOW_PORT}
+      SERVING__SERVED_LINE: ${SERVING__SERVED_LINE:-}  # whose champion it resolves
       STREAMING__BOOTSTRAP_SERVERS: redpanda:9092
       MONITORING__METRICS_PORT: ${MONITOR_METRICS_PORT}
     restart: on-failure:5

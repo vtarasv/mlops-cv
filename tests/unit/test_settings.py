@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
-from mlops_cv.config.settings import load_settings
+from mlops_cv.config.settings import ModelLine, load_settings
 
 
 def _write(path: Path, text: str) -> None:
@@ -37,3 +38,24 @@ def test_nested_data_override_from_os(tmp_path: Path, monkeypatch: pytest.Monkey
 
 def test_model_defaults_when_no_file(tmp_path: Path) -> None:
     assert load_settings(base_dir=tmp_path).log_level == "INFO"  # empty dir -> model defaults
+
+
+def test_each_target_serves_its_configured_lines(tmp_path: Path) -> None:
+    """The serving configuration: the edge serves n640 with n320 as its fallback line."""
+    s = load_settings(base_dir=tmp_path)
+    assert s.lines("server") == (ModelLine("yolo26m", 1280),)
+    assert s.lines("edge") == (ModelLine("yolo26n", 640), ModelLine("yolo26n", 320))
+
+
+def test_a_line_is_set_as_model_at_imgsz(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EDGE__SERVED_LINE", "yolo26s@320")
+    monkeypatch.setenv("SERVING__SERVED_LINE", "yolo26s@960")
+    s = load_settings(base_dir=tmp_path)
+    assert s.lines("edge")[0] == ModelLine("yolo26s", 320)
+    assert s.lines("server") == (ModelLine("yolo26s", 960),)
+
+
+def test_a_line_without_imgsz_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("EDGE__FALLBACK_LINE", "yolo26n")
+    with pytest.raises(ValidationError):
+        load_settings(base_dir=tmp_path)

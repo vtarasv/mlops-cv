@@ -65,6 +65,22 @@ separator: `MLFLOW__TRACKING_URI=...` maps to `settings.mlflow.tracking_uri`. Gr
 the same way: `AUTOLABEL__BOX_FILTER__NMS_IOU=0.6` sets one knob of the
 [auto-labeler](autolabel.md) and keeps the others' defaults.
 
+## Serving configuration
+
+Each deployment target's serving configuration names the model lines it serves, as
+`<model>@<imgsz>`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SERVING__SERVED_LINE` | `yolo26m@1280` | the server's line: its services resolve this line's champion |
+| `EDGE__SERVED_LINE` | `yolo26n@640` | the edge device's line |
+| `EDGE__FALLBACK_LINE` | `yolo26n@320` | the line the edge device drops to under load |
+
+`Settings.lines(target)` lists them, served line first. `make train TARGET=…` trains the served
+line unless `--model`/`--imgsz` say otherwise, and the CT DAG trains and gates every listed line
+against its own champion. Changing a line is a setting and a restart, never a promotion: a
+promotion only moves a line's champion.
+
 ## Quick check
 
 ```bash

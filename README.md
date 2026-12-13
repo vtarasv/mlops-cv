@@ -7,8 +7,8 @@ It follows Google's [MLOps level 2](https://docs.cloud.google.com/architecture/m
 pattern: models are retrained, tested, optimized, promoted, served, and watched **automatically**,
 with a human deciding only what new data to admit.
 
-The model is [YOLO26](https://github.com/ultralytics/ultralytics) (m on the GPU server, n on the
-Raspberry Pi 5 edge, both at imgsz 1280) fine-tuned on the
+The model is [YOLO26](https://github.com/ultralytics/ultralytics) (m at imgsz 1280 on the GPU
+server, n at 640 on the Raspberry Pi 5 edge) fine-tuned on the
 [VisDrone-VID](https://docs.ultralytics.com/datasets/detect/visdrone) benchmark, detecting three
 classes: **person**, **vehicle**, and **two-three-wheeler** (bikes, motorbikes, tricycles).
 
@@ -164,7 +164,7 @@ cp .env.example .env       # then set DATA__RAW_DIR, DATA__SUBSET_DIR, TRAINING_
 ```bash
 make ingest                # raw frames -> training subset + demo clips
 make profile               # subset -> quality report + drift baseline (starts MLflow)
-make train                 # train yolo26m@1280 (TARGET=edge: n) -> MLflow run + registered version
+make train                 # train yolo26m@1280 (TARGET=edge: yolo26n@640) -> MLflow run + registered version
 make eval MODEL=runs:/<run_id>/weights/best.pt RUN_ID=<run_id>       # test metrics + gate + videos
 make optimize MODEL=runs:/<run_id>/weights/best.pt RUN_ID=<run_id>   # on a pass: export + benchmark serving variants
 make promote RUN_ID=<run_id>   # champion alias -> this version (needs a passing gate + servable)

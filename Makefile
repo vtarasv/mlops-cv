@@ -89,7 +89,7 @@ mlflow-down:
 mlflow-logs:
 	$(MLFLOW_COMPOSE) logs -f
 
-# Train a deployment target's production default (TARGET=server: m@1280, edge: n@1280) on the
+# Train a deployment target's served line (TARGET=server: yolo26m@1280, edge: yolo26n@640) on the
 # train subset -> MLflow run + a version of that target's registered model.
 train: mlflow-up
 	uv run python -m mlops_cv.training $(if $(TARGET),--target "$(TARGET)")

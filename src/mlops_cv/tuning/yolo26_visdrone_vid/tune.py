@@ -103,7 +103,9 @@ def main(argv: list[str] | None = None) -> int:
     mlflow = client.connect(settings)
     for name, knobs in trials.items():
         if name not in failed:
-            _record_latency(mlflow, name, knobs.get("imgsz", settings.training.imgsz), since_ms)
+            _record_latency(
+                mlflow, name, knobs.get("imgsz", settings.serving.served_line.imgsz), since_ms
+            )
 
     if failed:
         logger.error(f"{len(failed)}/{len(trials)} trials failed: {', '.join(failed)}")

@@ -118,19 +118,24 @@ The tracking run that produced a model version. Its test metrics and its record 
 too.
 _Avoid_: experiment (in tracking, an experiment holds many runs)
 
+**Model line**:
+One model size at one input size within one deployment target, such as yolo26n at 640 on the edge.
+Model versions are compared only within their line, and each line has its own champion.
+_Avoid_: cell, candidate, edge candidate, configuration
+
 **Champion**:
-The model version that a deployment target's champion alias currently points at, and the only one
-that target serves and monitors. Each deployment target has its own registered model, champion
-and gate.
+The model version that a model line's champion alias currently points at. A deployment target
+serves and monitors the champions of the lines its serving configuration names. Each deployment
+target has its own registered model, holding all its lines.
 _Avoid_: production model, best model, latest model
 
 **Challenger**:
-A freshly trained model version under evaluation against the champion.
+A freshly trained model version under evaluation against its model line's champion.
 _Avoid_: candidate, new model
 
 **Gate**:
 The pass/fail decision on a challenger: every gate floor must hold *and* the challenger must
-beat the champion's primary metric by the minimum improvement.
+beat its own model line's champion on the primary metric by the minimum improvement.
 _Avoid_: quality check, validation
 
 **Gate floor**:
@@ -142,11 +147,12 @@ Test mAP50-95: the single number the champion/challenger comparison uses.
 _Avoid_: score, accuracy
 
 **Bootstrap win**:
-A gate outcome when there is no champion yet: only the gate floors apply.
+A gate outcome when the challenger's model line has no champion yet: only the gate floors apply.
 _Avoid_: first promotion, default pass
 
 **Promotion**:
-Pointing the champion alias at a challenger that passed the gate and is servable.
+Pointing a model line's champion alias at a challenger of that line that passed the gate and is
+servable.
 _Avoid_: deploy, release
 
 **Servable**:
@@ -158,6 +164,12 @@ _Avoid_: deployable, ready
 A service picking up a new champion. This happens only on restart, because every service
 resolves the champion once at startup.
 _Avoid_: hot reload, redeploy
+
+**Serving configuration**:
+What a deployment target serves: the model line it serves (plus any fallback line), the served
+variant, and on the edge device the tracker settings and the detector rate. Changing it is a
+setting and a restart, never a promotion.
+_Avoid_: deployment, setup, profile
 
 **Record run**:
 A child of a training run that collects everything one later activity learned about that model

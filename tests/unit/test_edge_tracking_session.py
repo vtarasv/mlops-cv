@@ -143,8 +143,9 @@ def driver(tmp_path: Path, monkeypatch) -> list[list[str]]:
     clock.write_text("2400000\n")
     monkeypatch.setattr(edge_bench, "TEMP", temp)
     monkeypatch.setattr(edge_bench, "ARM_CLOCK", clock)
+    # idle_s: the thermal log's first sample lands before the first plateau check
     (tmp_path / "s.yaml").write_text(
-        "idle_s: 0\nwarmup: {detector: torch, model_version: '5', minutes: 0}\nplateau_s: 1\n"
+        "idle_s: 0.2\nwarmup: {detector: torch, model_version: '5', minutes: 0}\nplateau_s: 1\n"
         "passes:\n  - {name: a, argv: [edge.bench]}\n  - {name: b, argv: [edge.bench, '{out}']}\n"
     )
     calls: list[list[str]] = []

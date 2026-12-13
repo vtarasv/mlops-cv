@@ -8,7 +8,7 @@ import time
 import numpy as np
 import pytest
 
-from mlops_cv.config.settings import EdgeSettings
+from mlops_cv.config.settings import EdgeDegradationSettings, EdgeSettings
 from mlops_cv.edge import replay, sources
 from mlops_cv.startup import StartupError
 
@@ -59,31 +59,82 @@ def test_a_camera_that_delivers_no_frame_fails_startup() -> None:
         next(sources.camera(fake_camera(0), SIZE))
 
 
-def restarting_camera(counter, plan: list[tuple[int, bool]]) -> list[str]:
-    """Its n-th start writes ``plan[n]``'s frames filled with n, then stalls or exits."""
-    code = f"""
-import pathlib, sys, time
-p = pathlib.Path({str(counter)!r})
-n = int(p.read_text()) if p.exists() else 0
-p.write_text(str(n + 1))
-frames, stall = {plan!r}[min(n, {len(plan) - 1})]
-for _ in range(frames):
-    sys.stdout.buffer.write(bytes([n]) * {48 * 64})
-    sys.stdout.buffer.flush()
-if stall:
-    time.sleep(60)
-"""
-    return [sys.executable, "-c", code]
+def test_a_read_gives_up_at_its_deadline_and_keeps_the_part_read() -> None:
+    half = 48 * 64 // 2
+    code = (
+        "import sys, time\n"
+        f"sys.stdout.buffer.write(bytes([0]) * {3 * half}); sys.stdout.buffer.flush()\n"
+        "time.sleep(0.3)\n"
+        f"sys.stdout.buffer.write(bytes([1]) * {half}); sys.stdout.buffer.flush()\n"
+        "time.sleep(60)"
+    )
+    run = sources._Run([sys.executable, "-c", code], 2 * half)
+    try:
+        assert run.read(None) == bytes(2 * half)
+        assert run.read(time.monotonic() + 0.05) is None
+        assert run.read(None) == bytes(half) + bytes([1]) * half
+    finally:
+        run.close(kill=True)
 
 
-LOST = np.full(SHAPE, 7, np.uint8)
+class FakeTime:
+    """``sources``' clock: still unless a fake read waits or the camera sleeps."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, s: float) -> None:
+        self.now += s
+
+
+class FakeRun:
+    """One camera start: frames due at ``frames`` (s), then an exit at ``exit_at`` or a stall."""
+
+    def __init__(
+        self, clock: FakeTime, frames: list[float], exit_at: float | None, fill: int
+    ) -> None:
+        self.clock, self.frames, self.exit_at, self.fill = clock, frames, exit_at, fill
+
+    def read(self, deadline: float | None) -> bytearray | None:
+        due = self.frames[0] if self.frames else self.exit_at
+        if due is None or (deadline is not None and due > deadline):
+            assert deadline is not None, "a read that never returns"
+            self.clock.now = max(self.clock.now, deadline)
+            return None
+        self.clock.now = max(self.clock.now, due)
+        if not self.frames:
+            raise EOFError("exited")
+        self.frames.pop(0)
+        return bytearray([self.fill]) * (48 * 64)
+
+    def close(self, kill: bool = False) -> None:
+        pass
 
 
 @pytest.fixture
-def quick(monkeypatch):
-    """The lost-camera timings shrunk: lost after 0.2 s without a frame, restarted every 0.5 s."""
-    monkeypatch.setattr(sources, "LOST_S", 0.2)
-    monkeypatch.setattr(sources, "RESTART_S", 0.5)
+def fake(monkeypatch):
+    """A fake clock, and camera starts that follow ``fake.plans``: (frame offsets, exit offset)."""
+    clock = FakeTime()
+    clock.plans, clock.starts = [], []
+
+    def start(command: list[str], n: int) -> FakeRun:
+        frames, exit_at = clock.plans[len(clock.starts)]
+        t, fill = clock.now, len(clock.starts)
+        clock.starts.append(t)
+        return FakeRun(
+            clock, [t + f for f in frames], None if exit_at is None else t + exit_at, fill
+        )
+
+    monkeypatch.setattr(sources, "time", clock)
+    monkeypatch.setattr(sources, "_Run", start)
+    return clock
+
+
+LOST = np.full(SHAPE, 7, np.uint8)
+FPS = 8  # lost frames every 0.125 s: exact in binary
 
 
 def until_real(frames, after: int) -> list:
@@ -96,35 +147,44 @@ def until_real(frames, after: int) -> list:
     raise AssertionError
 
 
-def test_a_stalled_camera_shows_lost_frames_until_a_restart_sends_one(quick, tmp_path) -> None:
-    command = restarting_camera(tmp_path / "starts", [(2, True), (5, True)])
-    frames = sources.camera(command, SIZE, lost=LOST, fps=50)
-    try:
-        got = until_real(frames, 1)
-    finally:
-        frames.close()
+def test_a_stalled_camera_shows_lost_frames_until_a_restart_sends_one(fake) -> None:
+    fake.plans = [([0, 0.125], None), ([0.3125], None)]
+    got = until_real(sources.camera(["cam"], SIZE, LOST, FPS), 1)
     real, lost, back = got[:2], got[2:-1], got[-1]
     assert [f.lost for f in real] == [False, False] and not back.lost
-    assert all(f.lost and f.i420 is LOST for f in lost) and lost
-    assert lost[0].arrival - real[-1].arrival == pytest.approx(0.2, abs=0.05)
-    assert all(0.01 <= b.arrival - a.arrival <= 0.04 for a, b in zip(lost, lost[1:], strict=False))
-    assert (back.i420 == 1).all()  # the second start's frame
+    assert all(f.lost and f.i420 is LOST for f in lost)
+    assert [f.arrival for f in lost] == [0.625, 0.75, 0.875]  # 0.5 s without a frame, at 8 fps
+    assert fake.starts == [0, 0.625]  # restarted once lost
+    assert back.arrival == 0.9375 and (back.i420 == 1).all()  # the second start's frame
     assert [f.index for f in got] == list(range(len(got)))  # one count across restarts
     assert [f.name for f in got] == [str(f.index) for f in got]
 
 
-def test_a_camera_that_exits_is_lost_at_once_and_restarted_every_period(quick, tmp_path) -> None:
-    command = restarting_camera(tmp_path / "starts", [(1, False), (0, False), (5, True)])
-    frames = sources.camera(command, SIZE, lost=LOST, fps=50)
-    try:
-        got = until_real(frames, 0)
-    finally:
-        frames.close()
-    first, lost, back = got[0], got[1:-1], got[-1]
-    assert lost[0].arrival - first.arrival < 0.1
-    assert back.arrival - lost[0].arrival >= 0.5  # the second start sent nothing
-    assert (back.i420 == 2).all()
-    assert (tmp_path / "starts").read_text() == "3"
+def test_an_exited_camera_is_lost_at_once_and_restarted_every_period(fake) -> None:
+    fake.plans = [([0], 0.125), ([], 0), ([0.25], None)]
+    got = until_real(sources.camera(["cam"], SIZE, LOST, FPS), 0)
+    lost, back = got[1:-1], got[-1]
+    assert [f.arrival for f in lost] == [0.125 * k for k in range(1, 19)]
+    assert fake.starts == [0, 0.125, 2.125]  # the second start sent nothing
+    assert back.arrival == 2.375 and (back.i420 == 2).all()
+
+
+def test_the_lost_deadline_starts_when_the_wait_starts(fake) -> None:
+    """A frame loop away longer than 0.5 s (an encoder restart) doesn't lose a live camera."""
+    fake.plans = [([0, 0.75], None)]
+    frames = sources.camera(["cam"], SIZE, LOST, FPS)
+    next(frames)
+    fake.now += 0.6
+    second = next(frames)
+    assert not second.lost and second.arrival == 0.75
+
+
+def test_the_lost_timings_are_settings(fake) -> None:
+    fake.plans = [([0], None), ([], 0), ([0.5], None)]
+    timing = EdgeDegradationSettings(lost_s=0.25, restart_s=4.0)
+    got = until_real(sources.camera(["cam"], SIZE, LOST, FPS, timing), 0)
+    assert got[1].arrival == 0.25 and got[-1].arrival == 4.75
+    assert fake.starts == [0, 0.25, 4.25]
 
 
 def write_replay(replay_dir, n: int, fps: float) -> None:

@@ -17,7 +17,7 @@ import pytest
 
 from mlops_cv.config import Settings
 from mlops_cv.config.settings import (
-    EdgeLadderSettings,
+    EdgeDegradationSettings,
     EdgeSettings,
     EdgeTrackerSettings,
     ModelLine,
@@ -105,7 +105,7 @@ def tracks_from(tracking: Tracking, first: int, timeout_s: float = 30.0) -> list
 
 def start_tracking(cores: tuple[int, ...] | None = None) -> Tracking:
     cores = cores or tuple(os.sched_getaffinity(0))
-    return Tracking(SPAWN, SHAPE, {str(LINE): FakeDetector}, EdgeTrackerSettings(), cores)
+    return Tracking(SPAWN, SHAPE, ((str(LINE), FakeDetector),), EdgeTrackerSettings(), cores)
 
 
 @pytest.fixture
@@ -138,7 +138,7 @@ class SmallFakeDetector(FakeDetector):
 
 
 def test_a_switched_line_runs_on_the_same_tracker() -> None:
-    lines = {"yolo26n@640": FakeDetector, "yolo26n@320": SmallFakeDetector}
+    lines = (("yolo26n@640", FakeDetector), ("yolo26n@320", SmallFakeDetector))
     tracking = Tracking(SPAWN, SHAPE, lines, EdgeTrackerSettings(), tuple(os.sched_getaffinity(0)))
     try:
         before = tracks_from(tracking, 0)[-1]
@@ -249,8 +249,9 @@ class StubTracking:
         pass
 
 
-def test_the_video_loop_logs_rates_gaps_and_drops(caplog) -> None:
+def test_the_video_loop_logs_rates_gaps_drops_and_temperature(caplog, monkeypatch) -> None:
     """30 fps arrivals with two frames missing at 5 s: 2 dropped, a 100 ms gap."""
+    monkeypatch.setattr(track_view, "temperature", lambda: 61.5)
     arrivals = [i / 30 for i in range(400) if i not in (150, 151)]
     frames = (Frame(np.zeros(SHAPE, np.uint8), i, str(i), t, t) for i, t in enumerate(arrivals))
     tracking = StubTracking()
@@ -258,7 +259,7 @@ def test_the_video_loop_logs_rates_gaps_and_drops(caplog) -> None:
         track_view.run(frames, tracking, 30, Sink(), track_view.Showing())  # type: ignore[arg-type]
     (line,) = [r.message for r in caplog.records if "frames/s" in r.message]
     assert line.startswith("29.80 frames/s, 2 dropped (max gap 100 ms), 9.90 tracks/s")
-    assert line.endswith("tracking down")
+    assert line.endswith("61.5 °C, tracking down")
     assert tracking.frames == 398
 
 
@@ -331,29 +332,29 @@ def test_frames_the_encoder_dropped_were_not_shown() -> None:
 SERVED, FALLBACK = "yolo26n@640", "yolo26n@320"
 
 
-def ladder() -> track_view.Ladder:
-    return track_view.Ladder(EdgeLadderSettings(), SERVED, FALLBACK)
+def degradation() -> track_view.Degradation:
+    return track_view.Degradation(EdgeDegradationSettings(), SERVED, FALLBACK)
 
 
-def feed(lad: track_view.Ladder, start: float, end: float, ms: float, line: str) -> list[str]:
+def feed(lad: track_view.Degradation, start: float, end: float, ms: float, line: str) -> list[str]:
     """One track set of ``line`` every ``ms`` from ``start`` to ``end`` s: the line after each."""
     out, t = [], start
     while t < end - 1e-9:
-        tracks = Tracks(0, t, np.zeros((0, 7)), {"inference": ms}, line)
-        out.append(lad.step(t, [tracks]))
+        lad.step(t, [Tracks(0, t, np.zeros((0, 7)), {"inference": ms}, line)])
+        out.append(lad.line)
         t += ms / 1000
     return out
 
 
 def test_the_served_line_below_5_hz_for_3_s_drops_to_the_fallback() -> None:
-    lad = ladder()
+    lad = degradation()
     assert set(feed(lad, 0, 2.9, 250, SERVED)) == {SERVED}  # 4 Hz, not yet 3 s
     assert feed(lad, 2.9, 3.2, 250, SERVED)[-1] == FALLBACK
     assert lad.reduced
 
 
 def test_one_set_at_5_hz_restarts_the_3_s() -> None:
-    lad = ladder()
+    lad = degradation()
     feed(lad, 0, 2.5, 250, SERVED)
     feed(lad, 2.5, 2.7, 200, SERVED)  # 5 Hz is not below 5 Hz
     assert set(feed(lad, 2.7, 5.6, 250, SERVED)) == {SERVED}
@@ -361,7 +362,7 @@ def test_one_set_at_5_hz_restarts_the_3_s() -> None:
 
 
 def test_the_fallback_predicting_7_hz_for_10_s_returns_to_the_served_line() -> None:
-    lad = ladder()
+    lad = degradation()
     feed(lad, 0, 3.25, 250, SERVED)
     # 30 ms x 4.3 = 129 ms: the served line predicted at 7.75 Hz
     assert set(feed(lad, 3.25, 13.2, 30, FALLBACK)) == {FALLBACK}
@@ -371,7 +372,7 @@ def test_the_fallback_predicting_7_hz_for_10_s_returns_to_the_served_line() -> N
 
 def test_between_5_and_7_hz_neither_line_switches() -> None:
     """The hysteresis: 35 ms x 4.3 = 150.5 ms predicts 6.6 Hz; the served line at 6 Hz stays."""
-    lad = ladder()
+    lad = degradation()
     assert set(feed(lad, 0, 60, 1000 / 6, SERVED)) == {SERVED}
     feed(lad, 60, 63.5, 250, SERVED)
     assert set(feed(lad, 63.5, 123.5, 35, FALLBACK)) == {FALLBACK}
@@ -379,15 +380,16 @@ def test_between_5_and_7_hz_neither_line_switches() -> None:
 
 def test_no_rate_restarts_the_count() -> None:
     """Tracking down or the camera lost: no track sets, so neither condition holds."""
-    lad = ladder()
+    lad = degradation()
     feed(lad, 0, 2.5, 250, SERVED)
-    assert lad.step(2.6, None) == SERVED
+    lad.reset()
+    assert lad.line == SERVED
     assert set(feed(lad, 2.7, 5.6, 250, SERVED)) == {SERVED}
 
 
 def test_a_set_of_the_line_left_behind_is_rated_as_its_own_line() -> None:
     """The set in flight at a switch: a served-line set after dropping counts at its own rate."""
-    lad = ladder()
+    lad = degradation()
     feed(lad, 0, 3.25, 250, SERVED)
     feed(lad, 3.25, 12, 30, FALLBACK)
     feed(lad, 12, 12.25, 250, SERVED)  # 4 Hz: restarts the 10 s
@@ -413,10 +415,13 @@ class LoadedTracking(StubTracking):
         return [self.newest]
 
 
-def test_the_loop_drops_a_slow_served_line_and_records_l1() -> None:
+def test_the_loop_drops_a_slow_served_line_and_records_l1(caplog, monkeypatch) -> None:
+    monkeypatch.setattr(track_view, "temperature", lambda: 71.0)
     frames, record = replay_frames(150), io.StringIO()  # 5 s
     tracking, showing = LoadedTracking(), track_view.Showing()
-    track_view.run(iter(frames), tracking, 30, Sink(), showing, record, ladder())  # type: ignore[arg-type]
+    with caplog.at_level("INFO"):
+        track_view.run(iter(frames), tracking, 30, Sink(), showing, record, degradation())  # type: ignore[arg-type]
+    assert "level L1 reduced detector at " in caplog.text and "s, 71.0 °C" in caplog.text
     shown = edge_record.read_shown(record.getvalue())
     levels = [s.level for s in shown]
     assert levels[0] == Level.NORMAL and levels[-1] == Level.REDUCED_DETECTOR
@@ -427,7 +432,7 @@ def test_the_loop_drops_a_slow_served_line_and_records_l1() -> None:
     assert showing.level == Level.REDUCED_DETECTOR
 
 
-def test_without_the_ladder_a_slow_served_line_stays() -> None:
+def test_without_degradation_a_slow_served_line_stays() -> None:
     frames, record, tracking = replay_frames(150), io.StringIO(), LoadedTracking()
     track_view.run(iter(frames), tracking, 30, Sink(), track_view.Showing(), record)  # type: ignore[arg-type]
     assert {s.level for s in edge_record.read_shown(record.getvalue())} == {Level.NORMAL}
@@ -437,7 +442,7 @@ def test_without_the_ladder_a_slow_served_line_stays() -> None:
 def test_tracking_down_outranks_l1() -> None:
     frames, record = replay_frames(150), io.StringIO()
     tracking = LoadedTracking(down=130)
-    track_view.run(iter(frames), tracking, 30, Sink(), track_view.Showing(), record, ladder())  # type: ignore[arg-type]
+    track_view.run(iter(frames), tracking, 30, Sink(), track_view.Showing(), record, degradation())  # type: ignore[arg-type]
     levels = [s.level for s in edge_record.read_shown(record.getvalue())]
     assert levels[100] == Level.REDUCED_DETECTOR and levels[130:] == [Level.TRACKING_DOWN] * 20
 
@@ -449,7 +454,7 @@ def test_lost_camera_frames_are_shown_as_they_come_at_l3() -> None:
     frames = replay_frames(12)
     frames[6:9] = [Frame(LOST, i, str(i), i / 30, 1 + i / 30, lost=True) for i in range(6, 9)]
     record, encoder, tracking = io.StringIO(), Sink(), LateTracking()
-    track_view.run(iter(frames), tracking, 30, encoder, track_view.Showing(), record, ladder())  # type: ignore[arg-type]
+    track_view.run(iter(frames), tracking, 30, encoder, track_view.Showing(), record, degradation())  # type: ignore[arg-type]
     shown = edge_record.read_shown(record.getvalue())
     assert [s.level for s in shown[6:9]] == [Level.CAMERA_LOST] * 3
     assert all(s.drawn is None and s.tracks == [] for s in shown[6:9])
@@ -554,10 +559,10 @@ def test_pull_only_pulls_both_lines_into_their_model_dirs(settings, monkeypatch,
     ]
 
 
-def test_without_the_ladder_a_camera_that_stops_ends_the_run_with_a_logged_error(
+def test_without_degradation_a_camera_that_stops_ends_the_run_with_a_logged_error(
     settings, monkeypatch, caplog
 ) -> None:
-    settings.edge.ladder.on = False
+    settings.edge.degradation.on = False
     code = "import sys; sys.stdout.buffer.write(bytes(1280 * 1080))"  # one frame, then exit
     monkeypatch.setattr(track_view, "camera_command", lambda edge: [sys.executable, "-c", code])
     monkeypatch.setattr(track_view, "Tracking", lambda *args: StubTracking())
@@ -568,7 +573,7 @@ def test_without_the_ladder_a_camera_that_stops_ends_the_run_with_a_logged_error
 
 def test_a_run_writes_the_shown_record_settings_name(settings, monkeypatch, tmp_path) -> None:
     settings.edge.shown_record = tmp_path / "shown" / "camera-check.jsonl"
-    settings.edge.ladder.on = False  # the camera's exit then ends the run
+    settings.edge.degradation.on = False  # the camera's exit then ends the run
     code = "import sys; sys.stdout.buffer.write(bytes(2 * 1280 * 1080))"  # two frames, then exit
     monkeypatch.setattr(track_view, "camera_command", lambda edge: [sys.executable, "-c", code])
     monkeypatch.setattr(track_view, "Tracking", lambda *args: StubTracking())
@@ -597,15 +602,15 @@ def test_an_existing_shown_record_is_never_overwritten(settings, tmp_path, caplo
     assert record.read_text() == "kept\n"
 
 
-def test_the_ladder_needs_the_fallback_line_s_model(settings, caplog) -> None:
+def test_degradation_needs_the_fallback_line_s_model(settings, caplog) -> None:
     track_view.model_dir(settings.edge, settings.edge.fallback_line).rmdir()
     with caplog.at_level("ERROR"):
         assert track_view.main([]) == 2
     assert "yolo26n-320" in caplog.text and "--pull-only" in caplog.text
 
 
-def test_without_the_ladder_only_the_served_line_is_loaded(settings, monkeypatch) -> None:
-    settings.edge.ladder.on = False
+def test_without_degradation_only_the_served_line_is_loaded(settings, monkeypatch) -> None:
+    settings.edge.degradation.on = False
     track_view.model_dir(settings.edge, settings.edge.fallback_line).rmdir()
     code = "import sys; sys.stdout.buffer.write(bytes(1280 * 1080))"
     monkeypatch.setattr(track_view, "camera_command", lambda edge: [sys.executable, "-c", code])
@@ -614,7 +619,7 @@ def test_without_the_ladder_only_the_served_line_is_loaded(settings, monkeypatch
         track_view, "Tracking", lambda ctx, shape, each, *rest: lines.append(each) or StubTracking()
     )
     assert track_view.main([]) == 1
-    assert [list(each) for each in lines] == [["yolo26n@640"]]
+    assert [[name for name, _ in each] for each in lines] == [["yolo26n@640"]]
 
 
 def test_main_refuses_to_start_without_ffmpeg(settings, monkeypatch, caplog) -> None:

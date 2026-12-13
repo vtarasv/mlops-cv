@@ -100,6 +100,11 @@ class Level(IntEnum):
     TRACKING_DOWN = 2
     CAMERA_LOST = 3
 
+    @property
+    def label(self) -> str:
+        """As the operator reads it, e.g. ``L1 reduced detector``."""
+        return f"L{self.value} {self.name.lower().replace('_', ' ')}"
+
 
 class ShownFrame(BaseModel):
     """One frame the operator was shown, with the tracks drawn into it: one record line."""

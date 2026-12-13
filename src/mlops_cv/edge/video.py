@@ -14,7 +14,7 @@ from typing import Any
 
 import cv2
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 from mlops_cv.data.convert_visdrone_vid import YOLO_NAMES
 from mlops_cv.tracking.edge_record import Level
@@ -114,6 +114,11 @@ class Status(BaseModel):
     temp_c: float | None
     counts: dict[str, int]
     total: int
+
+    @computed_field
+    @property
+    def level_name(self) -> str:
+        return self.level.label
 
 
 class Page:

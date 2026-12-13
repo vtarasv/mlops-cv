@@ -14,14 +14,11 @@ from pathlib import Path
 
 import numpy as np
 
-from mlops_cv.config.settings import EdgeSettings
+from mlops_cv.config.settings import EdgeDegradationSettings, EdgeSettings
 from mlops_cv.edge.replay import ReplayFile, record_path, yuv_path
 from mlops_cv.startup import StartupError
 
 logger = logging.getLogger(__name__)
-
-LOST_S = 0.5  # a camera without a frame for this long is lost
-RESTART_S = 2.0  # a lost camera's restart period
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,14 +81,14 @@ class _Run:
 
 
 def camera(
-    command: list[str], size: tuple[int, int], lost: np.ndarray | None = None, fps: float = 30
+    command: list[str],
+    size: tuple[int, int],
+    lost: np.ndarray | None = None,
+    fps: float = 30,
+    timing: EdgeDegradationSettings | None = None,
 ) -> Generator[Frame]:
-    """Frames off ``command``'s stdout, stamped as each one's last byte arrives.
-
-    With ``lost``: a camera that exits or sends no frame for 0.5 s is lost (L3): ``lost`` is
-    yielded at ``fps`` and the command restarted every 2 s, until a real frame arrives.
-    Without, an exit ends the frames with EOFError.
-    """
+    """Frames off ``command``'s stdout, stamped on arrival; with ``lost``, L3 (docs/edge.md)."""
+    timing = timing or EdgeDegradationSettings()
     if size[0] % 64:  # rpicam-vid pads the I420 stride otherwise
         raise StartupError(f"frame width {size[0]} isn't a multiple of 64 — set EDGE__FRAME_SIZE")
     shape = i420_shape(size)
@@ -102,7 +99,9 @@ def camera(
             if lost_at is not None:
                 deadline = show_at
             else:
-                deadline = None if lost is None or last is None else last + LOST_S
+                deadline = (
+                    None if lost is None or last is None else time.monotonic() + timing.lost_s
+                )
             buf = None
             try:
                 if alive:
@@ -131,7 +130,8 @@ def camera(
                 lost_at = show_at = restart_at = now
             if now >= restart_at:
                 run.close(kill=True)
-                run, alive, restart_at = _Run(command, shape[0] * shape[1]), True, now + RESTART_S
+                run, alive = _Run(command, shape[0] * shape[1]), True
+                restart_at = now + timing.restart_s
             if now >= show_at:
                 i = next(count)
                 yield Frame(lost, i, str(i), now, now, lost=True)

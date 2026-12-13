@@ -29,12 +29,11 @@ video{flex:1;min-height:0;width:100%;background:#000;object-fit:contain}
 <script>
 // MediaMTX serves the video over WHEP on its own port; this page's server only sends the status.
 const base = `${location.protocol}//${location.hostname}:8889/view/`;
-const LEVELS = ['L0 normal', 'L1 reduced detector', 'L2 tracking down', 'L3 camera lost'];
 const $ = id => document.getElementById(id);
 let receiver = null, beat = 0, lowSince = null, last = null;
 
 function show(s) {
-  $('level').textContent = LEVELS[s.level];
+  $('level').textContent = s.level_name;
   $('level').className = s.level ? 'bad' : '';
   $('counts').textContent = Object.entries(s.counts).map(([k, n]) => `${k} ${n}`).join(' · ');
   for (const k of ['line', 'fps', 'detector_hz', 'infer_ms', 'frame_age_ms', 'temp_c', 'total']) $(k).textContent = s[k] ?? '-';

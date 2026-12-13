@@ -1,4 +1,7 @@
-"""Desktop half of the edge gate: score each device dump with ultralytics, gate it, record it."""
+"""Desktop half of the edge gate: score each device dump with ultralytics, gate it, record it.
+
+Tracks dumps and replay shown records are scored too, recorded beside the gate, never gating.
+"""
 
 from __future__ import annotations
 
@@ -6,19 +9,33 @@ import argparse
 import logging
 import posixpath
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
+from typing import Any
+
+import numpy as np
 
 from mlops_cv.config import Settings, get_settings
+from mlops_cv.data import visdrone_vid
+from mlops_cv.data.convert_visdrone_vid import YOLO_NAMES
 from mlops_cv.data.subset import IMAGES_DIRNAME, stamp_split_yaml
+from mlops_cv.edge.replay import to_replay_frame
+from mlops_cv.evaluation import track_scores
 from mlops_cv.optimize.report import _fmt
 from mlops_cv.optimize.variants import EDGE
 from mlops_cv.startup import StartupError, exits_on_startup_error
 from mlops_cv.tracking import champion, client, edge_record
 from mlops_cv.tracking.metric_keys import (
+    FRAME_TO_TRACKS_RATE,
     PRIMARY,
+    TIME_TO_TRACK_MATCHED,
+    TRACKING_STAGES,
     headline_metrics,
     metric_key,
+    shown_tracking_prefix,
+    time_to_track_key,
     variant_device_latency_prefix,
     variant_device_prefix,
+    variant_device_tracking_prefix,
     variant_prefix,
 )
 from mlops_cv.tracking.resolve import ncnn_artifacts, record_run_id
@@ -84,6 +101,156 @@ def device_report(
     return "\n".join(lines) + "\n"
 
 
+def in_replay_frame(image: visdrone_vid.Image, frame_size: tuple[int, int]) -> visdrone_vid.Image:
+    """``image``'s ground truth and ignored regions resized into the replay frame, as shown."""
+    source = (image.width, image.height)
+    return replace(
+        image,
+        boxes=to_replay_frame(image.boxes, source, frame_size),
+        ignored=to_replay_frame(image.ignored, source, frame_size),
+        width=frame_size[0],
+        height=frame_size[1],
+    )
+
+
+def tracking_readings(
+    images: list[visdrone_vid.Image],
+    tracks: Mapping[str, np.ndarray],
+    prefix: str,
+    latency_s: float = 0.0,
+) -> dict[str, float]:
+    """HOTA, IDF1, AssA, DetA, IDSW and time-to-track of ``tracks`` on the frames they hold.
+
+    Time-to-track adds ``latency_s`` and covers only the objects a track ever matched.
+    """
+    scored = [im for im in images if im.name in tracks]
+    tracked = [
+        visdrone_vid.drop_ignored(np.asarray(tracks[im.name], np.float64), im) for im in scored
+    ]
+    seconds = track_scores.time_to_track(scored, tracked, visdrone_vid.FPS)
+    matched = seconds[~np.isnan(seconds)] + latency_s
+    return (
+        track_scores.readings(scored, tracked, prefix)
+        | {
+            time_to_track_key(prefix, f"p{p}"): (
+                float(np.percentile(matched, p)) if matched.size else float("nan")
+            )
+            for p in (50, 95)
+        }
+        | {metric_key(prefix, TIME_TO_TRACK_MATCHED): matched.size / seconds.size}
+    )
+
+
+def tracking_report(
+    model_ref: str, label: str, sources: Mapping[str, str], metrics: Mapping[str, float]
+) -> str:
+    """``edge/<label>-tracking.md``: each source's (tracks dump, shown record) readings."""
+
+    def cell(key: str, digits: int = 4) -> str:
+        return _fmt(metrics.get(key), digits)
+
+    lines = [
+        f"# Tracking report: {label}",
+        "",
+        f"Model: `{model_ref}`. Recorded, not gated.",
+        "",
+        "| Source | HOTA | IDF1 | AssA | DetA | IDSW | Frames→tracks /s "
+        "| Time-to-track p50 s | p95 s | Objects tracked |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for source, p in sources.items():
+        share = metrics.get(metric_key(p, TIME_TO_TRACK_MATCHED))
+        row = [
+            *(cell(metric_key(p, field)) for field in ("HOTA", "IDF1", "AssA", "DetA")),
+            cell(metric_key(p, "IDSW"), 0),
+            cell(metric_key(p, FRAME_TO_TRACKS_RATE), 2),
+            *(cell(time_to_track_key(p, stat), 2) for stat in ("p50", "p95")),
+            "—" if share is None else f"{100 * share:.1f} %",
+        ]
+        lines.append(f"| {source} | {' | '.join(row)} |")
+    classes = [(name, field) for name in YOLO_NAMES.values() for field in ("HOTA", "IDF1")]
+    lines += [
+        "",
+        "| Source | " + " | ".join(f"{name} {field}" for name, field in classes) + " |",
+        "|---|" + "---|" * len(classes),
+    ]
+    for source, p in sources.items():
+        row = " | ".join(cell(metric_key(p, f"{name}/{field}")) for name, field in classes)
+        lines.append(f"| {source} | {row} |")
+    return "\n".join(lines) + "\n"
+
+
+def _logged(reg: Any, run_id: str, path: str) -> bool:
+    return path in {a.path for a in reg.list_artifacts(run_id, posixpath.dirname(path))}
+
+
+def tracking_sources(reg: Any, run_id: str, label: str) -> tuple[list[str], list[str]]:
+    """The variants with a tracks dump on the run and the names of its shown records."""
+    variants = [
+        posixpath.basename(d.path)
+        for d in reg.list_artifacts(run_id, edge_record.device_dir(label))
+        if d.is_dir
+    ]
+    dumped = [v for v in variants if _logged(reg, run_id, edge_record.tracks_path(label, v))]
+    records = [
+        posixpath.basename(a.path).removesuffix(".jsonl")
+        for a in reg.list_artifacts(run_id, edge_record.shown_dir(label))
+    ]
+    return dumped, records
+
+
+def score_tracking(
+    mlflow: Any,
+    run_id: str,
+    label: str,
+    settings: Settings,
+    dumped: list[str],
+    records: list[str],
+) -> tuple[dict[str, str], dict[str, float]]:
+    """Score and log every tracks dump and replay shown record: ``{source: prefix}``, readings."""
+    from mlflow.artifacts import load_dict, load_text
+
+    images = visdrone_vid.read_split(
+        settings.data.raw_dir, settings.data.subset_dir, SPLIT, clips=True
+    )
+    sources: dict[str, str] = {}
+    logged: dict[str, float] = {}
+
+    def record(source: str, prefix: str, readings: dict[str, float]) -> None:
+        mlflow.log_metrics(readings)
+        sources[source] = prefix
+        logged.update(readings)
+        hota, idf1 = (readings[metric_key(prefix, k)] for k in ("HOTA", "IDF1"))
+        logger.info(f"{source}: HOTA {hota:.4f}, IDF1 {idf1:.4f} on {label} (recorded, not gated)")
+
+    for variant in dumped:
+        tracks = load_dict(f"runs:/{run_id}/{edge_record.tracks_path(label, variant)}")
+        timings = edge_record.TrackingTimings.model_validate(
+            load_dict(f"runs:/{run_id}/{edge_record.timings_path(label, variant)}")
+        )
+        # the frame-to-tracks stages: a camera sends raw frames, so decode stays out
+        per_frame_ms = np.sum([timings.stages_ms[s] for s in TRACKING_STAGES[1:]], axis=0)
+        prefix = variant_device_tracking_prefix(variant, label)
+        latency_s = float(np.percentile(per_frame_ms, 95)) / 1000
+        readings = tracking_readings(
+            images, edge_record.tracks_from_payload(tracks), prefix, latency_s
+        )
+        record(f"`{variant}`", prefix, readings)
+
+    names = {im.name for im in images}
+    in_replay = [in_replay_frame(im, settings.edge.frame_size) for im in images]
+    for name in records:
+        drawn = edge_record.shown_tracks(
+            load_text(f"runs:/{run_id}/{edge_record.shown_path(label, name)}")
+        )
+        if not drawn.keys() & names:
+            logger.info(f"shown record {name}: no {SPLIT}-split frames (a camera run), not scored")
+            continue
+        prefix = shown_tracking_prefix(label, name)
+        record(f"shown `{name}`", prefix, tracking_readings(in_replay, drawn, prefix))
+    return sources, logged
+
+
 @exits_on_startup_error
 def main(argv: list[str] | None = None) -> int:
     settings = get_settings()
@@ -120,14 +287,17 @@ def main(argv: list[str] | None = None) -> int:
         )
     reg = client.registry(settings)
     dumps = {v: edge_record.detections_path(label, v) for v in selected}
-    if missing := [
-        v
-        for v, path in dumps.items()
-        if path not in {a.path for a in reg.list_artifacts(record_run, posixpath.dirname(path))}
-    ]:
+    if missing := [v for v, path in dumps.items() if not _logged(reg, record_run, path)]:
         raise StartupError(
             f"run {record_run} has no '{label}' detections for {', '.join(missing)} — run "
             f"`python -m mlops_cv.edge.bench --device-label {label}` on the device first"
+        )
+    dumped, records = tracking_sources(reg, record_run, label)
+    raw = visdrone_vid.sequences_dir(settings.data.raw_dir, SPLIT)
+    if (dumped or records) and not raw.is_dir():
+        raise StartupError(
+            f"run {record_run} has tracks to score but no {raw} (DATA__RAW_DIR): download the "
+            "raw split, see docs/data.md"
         )
 
     failed: list[str] = []
@@ -151,8 +321,9 @@ def main(argv: list[str] | None = None) -> int:
             logger.info(reading)
             if not within:
                 failed.append(reading)
+        model_ref = f"models:/{settings.mlflow.registered_model(EDGE)}/{version.version}"
         report = device_report(
-            f"models:/{settings.mlflow.registered_model(EDGE)}/{version.version}",
+            model_ref,
             label,
             selected,
             readings,
@@ -160,13 +331,21 @@ def main(argv: list[str] | None = None) -> int:
             edge_record.package_versions(run.data.tags, label),
         )
         mlflow.log_text(report, edge_record.report_path(label))
-        if failed:
-            logger.error(
-                f"accuracy gap beyond ±{tolerance} pt, {edge_record.measured_tag(label)} not "
-                f"set: {'; '.join(failed)}"
+        if not failed:
+            mlflow.set_tag(edge_record.measured_tag(label), "true")
+        # after the verdict is recorded: tracking never moves it, not even by failing
+        if dumped or records:
+            sources, logged = score_tracking(mlflow, record_run, label, settings, dumped, records)
+            mlflow.log_text(
+                tracking_report(model_ref, label, sources, readings | logged),
+                edge_record.tracking_report_path(label),
             )
-            return 1
-        mlflow.set_tag(edge_record.measured_tag(label), "true")
+    if failed:
+        logger.error(
+            f"accuracy gap beyond ±{tolerance} pt, {edge_record.measured_tag(label)} not "
+            f"set: {'; '.join(failed)}"
+        )
+        return 1
     return 0
 
 

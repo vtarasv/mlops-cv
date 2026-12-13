@@ -181,11 +181,13 @@ class FakeRegistry:
             self.uploads[(run_id, f"{artifact_path}/{file.name}")] = file.read_bytes()
 
     def list_artifacts(self, run_id: str, path: str) -> list[SimpleNamespace]:
-        return [
-            SimpleNamespace(path=p)
-            for r, p in self.artifacts
-            if r == run_id and p.rsplit("/", 1)[0] == path
-        ]
+        """The direct children of ``path``, directories implied by the files under them."""
+        children = {}
+        for r, p in self.artifacts:
+            if r == run_id and p.startswith(f"{path}/"):
+                head, *rest = p.removeprefix(f"{path}/").split("/", 1)
+                children[f"{path}/{head}"] = bool(rest)
+        return [SimpleNamespace(path=p, is_dir=d) for p, d in sorted(children.items())]
 
 
 class FakeMlflow:

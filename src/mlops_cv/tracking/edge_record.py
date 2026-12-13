@@ -15,29 +15,44 @@ from pydantic import BaseModel, Field
 from mlops_cv.tracking.metric_keys import OPTIMIZE_PREFIX
 
 
+def device_dir(label: str) -> str:
+    """The run-artifact directory holding one device's dumps, one subdirectory per variant."""
+    return f"edge/{label}"
+
+
 def detections_path(label: str, variant: str) -> str:
     """The run-artifact path of one variant's dump from one device."""
-    return f"edge/{label}/{variant}/detections.json"
+    return f"{device_dir(label)}/{variant}/detections.json"
 
 
 def tracks_path(label: str, variant: str) -> str:
     """The run-artifact path of one variant's tracks dump from one device."""
-    return f"edge/{label}/{variant}/tracks.json"
+    return f"{device_dir(label)}/{variant}/tracks.json"
 
 
 def timings_path(label: str, variant: str) -> str:
     """The run-artifact path of one variant's tracking-pass timings from one device."""
-    return f"edge/{label}/{variant}/timings.json"
+    return f"{device_dir(label)}/{variant}/timings.json"
+
+
+def shown_dir(label: str) -> str:
+    """The run-artifact directory holding one device's per-shown-frame records."""
+    return f"{device_dir(label)}/shown"
 
 
 def shown_path(label: str, name: str) -> str:
     """The run-artifact path of one live run's per-shown-frame record (JSON lines)."""
-    return f"edge/{label}/shown/{name}.jsonl"
+    return f"{shown_dir(label)}/{name}.jsonl"
 
 
 def report_path(label: str) -> str:
     """The run-artifact path of the gate's per-device report."""
-    return f"edge/{label}.md"
+    return f"{device_dir(label)}.md"
+
+
+def tracking_report_path(label: str) -> str:
+    """The run-artifact path of the gate's per-device tracking report."""
+    return f"{device_dir(label)}-tracking.md"
 
 
 def to_payload(detections: Mapping[str, np.ndarray]) -> dict[str, list[list[float]]]:
@@ -80,6 +95,12 @@ class ShownFrame(BaseModel):
     drawn_arrival_s: float | None = None
     tracks: list[list[float]] = []  # the drawn x1 y1 x2 y2 conf cls track_id rows
     level: int = Field(ge=0, le=3)  # the degradation level, L0 normal to L3 camera lost
+
+
+def shown_tracks(text: str) -> dict[str, np.ndarray]:
+    """A per-shown-frame record read back: ``{shown frame: (n, 7) drawn rows}``."""
+    frames = (ShownFrame.model_validate_json(line) for line in text.splitlines() if line)
+    return {f.frame: np.asarray(f.tracks, np.float64).reshape(-1, 7) for f in frames}
 
 
 def package_tag(label: str, package: str) -> str:

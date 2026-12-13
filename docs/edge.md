@@ -108,6 +108,22 @@ frame-to-tracks rate under `.../tracking/*`. The bench does no warm-up and check
 plateau: a measurement session runs those around it. Stop `mlops-cv-edge` first; nothing else
 heavy may run.
 
+**Tracking readings.** When the record run holds tracks dumps (every variant directory with a
+`tracks.json`, a PyTorch baseline's too) or per-shown-frame records, the gate also scores them
+against the full-rate ground truth of the test sequences (`DATA__RAW_DIR`) with the tracking
+scorer ([evaluation.md](evaluation.md#tracking-scores)): HOTA, DetA, AssA, IDF1 and ID switches,
+combined and per class, and time-to-track p50/p95 with the share of objects a track ever matched
+(the percentiles cover only those). A dump lands under `optimize/<variant>/device/<label>/tracking/*`,
+beside the bench's frame-to-tracks rate; its time-to-track adds the pass's p95 latency (every
+stage but decode, from `timings.json`). A shown record from a live replay is scored as the
+operator saw it: the tracks drawn on each shown frame against ground truth resized into the replay
+frame (`EDGE__FRAME_SIZE`), under `optimize/device/<label>/shown/<name>/*`, with no latency added
+(stale boxes are already in what was drawn). A camera record has no ground truth and is skipped.
+The run gets `edge/<label>-tracking.md`. These readings are recorded, never gated: the verdict and
+`optimize.measured.<label>` depend on detections alone. Served line (n640 v3, `ncnn-fp16-640`, 4
+threads) (M): HOTA 0.358, IDF1 0.420, AssA 0.492, DetA 0.266, 1,434 ID switches, 14.13 frames/s,
+time-to-track p50 0.27 s and p95 5.74 s over the 57.6 % of objects ever tracked.
+
 **Another device:** run the bench with `--device-label <label>` and the gate with
 `DEVICE_LABEL=<label>`. The bench decides the label (default `pi5`) and the gate can't relabel, so a
 bench run without it overwrites the Pi 5's readings.
@@ -171,13 +187,13 @@ flowchart LR
     live["edge.live_view<br/>camera → boxes"]
   end
 
-  gate["desktop: make edge-gate<br/>score dumps · Δ vs desktop"]
+  gate["desktop: make edge-gate<br/>score dumps · Δ vs desktop · track scores"]
 
   registry --> bench
   registry --> live
-  bench -->|"latency · detections.json · version tags"| record
+  bench -->|"latency · detections.json · tracks.json · version tags"| record
   record --> gate
-  gate -->|"device mAP · Δ · edge/&lt;label&gt;.md<br/>pass: optimize.measured.&lt;label&gt;"| record
+  gate -->|"device mAP · Δ · edge/&lt;label&gt;.md · tracking readings<br/>pass: optimize.measured.&lt;label&gt;"| record
 ```
 
 `edge/runtime.py` runs an NCNN variant with `ncnn`, numpy, OpenCV and PyYAML: `serving.prepost`
@@ -197,8 +213,9 @@ Tracking adds to the same record run, all built in `tracking/edge_record.py` and
 per-shown-frame record `edge/<label>/shown/<name>.jsonl` (one `ShownFrame` per frame the operator
 saw: its arrival stamp, the frame whose tracks it drew and that frame's stamp, the tracks, the
 degradation level), tracking scores and the frame-to-tracks rate under
-`optimize/<variant>/device/<label>/tracking/*`, and per-stage timings under
-`.../latency/<stage>/*`.
+`optimize/<variant>/device/<label>/tracking/*`, a shown record's as-seen scores under
+`optimize/device/<label>/shown/<name>/*`, per-stage timings under `.../latency/<stage>/*`, and the
+gate's `edge/<label>-tracking.md`.
 
 The device is never on the promotion path: the CT pipeline publishes the edge ladder and promotes
 on the served tag alone. The bench and the gate run out of band, adding readings to the same

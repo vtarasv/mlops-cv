@@ -84,11 +84,19 @@ def variant_device_tracking_prefix(variant: str, device_label: str) -> str:
 FRAME_TO_TRACKS_RATE = "frame_to_tracks_per_s"
 # The timed stages; decode stays outside the frame-to-tracks rate (a camera sends raw frames).
 TRACKING_STAGES = ("decode", "preprocess", "inference", "nms", "tracker")
+# The share of ground-truth objects a drawn track ever matched: the sample time-to-track covers.
+TIME_TO_TRACK_MATCHED = "time_to_track/matched_share"
 
 
 def time_to_track_key(tracking_prefix: str, stat: str) -> str:
     """One time-to-track statistic: ``<tracking prefix>/time_to_track/<stat>_s``."""
     return metric_key(metric_key(tracking_prefix, "time_to_track"), f"{stat}_s")
+
+
+def shown_tracking_prefix(device_label: str, name: str) -> str:
+    """Where one shown record's as-seen readings live: ``optimize/device/<label>/shown/<name>``."""
+    device = metric_key(metric_key(OPTIMIZE_PREFIX, "device"), device_label)
+    return metric_key(metric_key(device, "shown"), name)
 
 
 def stage_latency_key(variant: str, device_label: str, stage: str, stat: str) -> str:

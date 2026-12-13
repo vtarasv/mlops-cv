@@ -196,7 +196,9 @@ def test_variant_headline_metrics_are_namespaced() -> None:
 def test_tracking_keys_sit_under_the_variants_device_label() -> None:
     from mlops_cv.tracking.metric_keys import (
         FRAME_TO_TRACKS_RATE,
+        TIME_TO_TRACK_MATCHED,
         TRACKING_STAGES,
+        shown_tracking_prefix,
         stage_latency_key,
         time_to_track_key,
         variant_device_tracking_prefix,
@@ -209,6 +211,12 @@ def test_tracking_keys_sit_under_the_variants_device_label() -> None:
     )
     assert time_to_track_key(prefix, "p95") == (
         "optimize/ncnn-fp16-640/device/pi5/tracking/time_to_track/p95_s"
+    )
+    assert metric_key(prefix, TIME_TO_TRACK_MATCHED) == (
+        "optimize/ncnn-fp16-640/device/pi5/tracking/time_to_track/matched_share"
+    )
+    assert shown_tracking_prefix("pi5", "replay-ladder-on") == (
+        "optimize/device/pi5/shown/replay-ladder-on"
     )
     assert TRACKING_STAGES == ("decode", "preprocess", "inference", "nms", "tracker")
     assert stage_latency_key("ncnn-fp16-640", "pi5", "tracker", "p50") == (

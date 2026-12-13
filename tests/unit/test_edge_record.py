@@ -22,6 +22,9 @@ def test_names_are_pinned() -> None:
         "edge/pi5/ncnn-fp16-640/detections.json"
     )
     assert edge_record.report_path("pi5") == "edge/pi5.md"
+    assert edge_record.tracking_report_path("pi5") == "edge/pi5-tracking.md"
+    assert edge_record.device_dir("pi5") == "edge/pi5"
+    assert edge_record.shown_dir("pi5") == "edge/pi5/shown"
     assert edge_record.package_tag("pi5", "ncnn") == "optimize.pi5.ncnn"
     assert edge_record.measured_tag("pi5") == "optimize.measured.pi5"
 
@@ -89,6 +92,16 @@ def test_shown_frame_record_is_pinned_and_round_trips() -> None:
     )
     assert line.model_dump_json() == GOLDEN_SHOWN
     assert edge_record.ShownFrame.model_validate_json(GOLDEN_SHOWN) == line
+
+
+def test_a_shown_record_reads_back_as_the_tracks_drawn_per_shown_frame() -> None:
+    blank = '{"frame":"uav0000009_03358_v_0000013.jpg","arrival_s":0.43,"level":2}'
+    drawn = edge_record.shown_tracks(f"{GOLDEN_SHOWN}\n{blank}\n")
+    assert list(drawn) == ["uav0000009_03358_v_0000012.jpg", "uav0000009_03358_v_0000013.jpg"]
+    np.testing.assert_array_equal(
+        drawn["uav0000009_03358_v_0000012.jpg"], [[10.5, 20.25, 30, 40.75, 0.875, 1, 7]]
+    )
+    assert drawn["uav0000009_03358_v_0000013.jpg"].shape == (0, 7)
 
 
 def test_a_frame_shown_without_boxes_names_no_drawn_frame() -> None:

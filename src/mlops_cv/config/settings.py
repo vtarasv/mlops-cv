@@ -135,11 +135,25 @@ class ServingSettings(BaseModel):
     max_inflight: int = Field(default=2, ge=1)  # detects at once, per service or consumer
 
 
+class EdgeTrackerSettings(BaseModel):
+    """ByteTrack per merged class, thresholds chosen on VisDrone-VID val at 30 Hz (docs/edge.md)."""
+
+    conf_floor: float = 0.25  # the detector's NMS floor, also ByteTrack's low threshold
+    track_activation_threshold: float = 0.6
+    high_conf_det_threshold: float = 0.6
+    minimum_iou_threshold: float = 0.1
+    minimum_consecutive_frames: int = 2  # updates before a track gets an id
+    lost_track_s: float = 1.0  # by frame timestamps
+
+
 class EdgeSettings(BaseModel):
     """The edge device's serving configuration (docs/projects/edge-tracking/)."""
 
     served_line: Line = ModelLine("yolo26n", 640)
     fallback_line: Line = ModelLine("yolo26n", 320)  # what the device drops to under load
+    tracker: EdgeTrackerSettings = EdgeTrackerSettings()
+    frame_size: tuple[int, int] = (1280, 720)  # width, height of the camera's frames and replay's
+    replay_dir: Path = Path("/data/replay")  # one raw I420 file per test sequence
 
     @model_validator(mode="after")
     def _two_lines(self) -> EdgeSettings:

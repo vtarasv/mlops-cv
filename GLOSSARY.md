@@ -444,6 +444,12 @@ Where the edge device's frames come from: the live camera, or a sequence replaye
 own frame rate. Both feed the same pipeline.
 _Avoid_: producer (that publishes onto the stream), input, feed
 
+**Replay file**:
+One test sequence stored as the camera would deliver it: raw frames at the camera's frame size,
+with a record of the frame rate and the resize from the source frames. Read by the replay frame
+source.
+_Avoid_: clip (that is a demo clip), recording
+
 **Video path**:
 The part of the edge pipeline that turns each frame from the frame source into the video the
 operator watches. It never waits for the tracking path.

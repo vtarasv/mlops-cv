@@ -110,3 +110,7 @@ def test_edge_tracker_and_frame_override_from_os(
         (640, 360),
         Path("/elsewhere"),
     )
+
+
+def test_a_line_prints_as_it_is_set() -> None:
+    assert str(ModelLine("yolo26n", 640)) == "yolo26n@640"

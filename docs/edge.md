@@ -7,6 +7,7 @@ What the Pi is for, none of it with torch or ultralytics:
 | measure a model on the Pi and gate it | `edge.bench` on the Pi, then `make edge-gate` on the desktop |
 | measure tracking on the whole test split | `edge.bench --tracking` on the Pi |
 | make the replay files | `edge.replay` on the Pi |
+| track the camera or a replay file live | `edge.track_view` on the Pi |
 | watch the model on the camera | `edge.live_view` on the Pi, then open `http://<pi-host>:8090/` |
 | stream the camera into the desktop's streaming pipeline | `rpicam-vid` on the Pi, the producer on the desktop: [streaming.md](streaming.md#example-streaming-from-an-edge-devices-camera-raspberry-pi-5) |
 
@@ -153,6 +154,37 @@ Each `<sequence>.yuv` has a `<sequence>.json` beside it (`edge.replay.ReplayFile
 the frame file names in order, and the source size. Frames are resized, not letterboxed (every
 test sequence is 16:9 (M)), so ground truth maps into the replay frame by
 `x · width / source_width`, `y · height / source_height`.
+
+## Live tracking
+
+`edge.track_view` tracks the served line (`EDGE__SERVED_LINE`) on the camera or one replay file,
+always on the newest frame. `mlops-cv-edge.service` runs it on the camera. Two processes, split by
+core ([ADR-003](projects/edge-tracking/adr/0003-two-processes-split-by-core.md)):
+
+| Core | Process | Runs |
+|---|---|---|
+| 0 (`EDGE__VIDEO_CORES`) | video, OpenCV 1 thread | `rpicam-vid` (`--mode 1920:1080:10 --flush`, 1280×720 I420 at 30 fps), the frame source, the newest-frame slot write |
+| 1–3 (`EDGE__TRACKING_CORES`) | tracking, spawned and respawned (1 s) by the video process | ncnn (3 threads, set before load) and OpenCV (3) on the newest frame, then the tracker |
+
+MediaMTX is its own unit, also on core 0.
+
+Camera frames are stamped on arrival (monotonic clock), replay frames index ÷ fps, paced at the
+file's fps. The tracker's 1 s lost budget follows these stamps. Every 10 s the video process logs
+read rate, dropped frames, longest gap and tracks rate to the journal.
+
+```bash
+python3 -m mlops_cv.edge.track_view --pull-only                 # once: both lines' champions into EDGE__MODELS_DIR
+python3 -m mlops_cv.edge.track_view                             # the camera
+python3 -m mlops_cv.edge.track_view --replay uav0000009_03358_v # a replay file; exits at its end
+```
+
+On the Pi 5 with the camera, before the video output exists (M, 4 min, n640): 30.0 frames/s read,
+0 dropped, 13.6 tracks/s (inference about 68 ms), core 0 at 16 %, cores 1–3 at
+91–94 %. A killed tracking process is tracking again 2.4 s later (1 s wait, then spawn and model
+load); the read rate doesn't move.
+
+The model lives at `/data/models/<model>-<imgsz>/ncnn-fp16-<imgsz>_ncnn_model`. Stop
+`mlops-cv-edge` before a manual run: the camera takes one reader.
 
 ## Live view
 

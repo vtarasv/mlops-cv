@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mlops_cv.optimize.artifacts import prune_ncnn_dir, size_mb
+from mlops_cv.optimize.artifacts import ncnn_dir_name, prune_ncnn_dir, size_mb
+from mlops_cv.optimize.variants import Variant
 
 
 def _exported(tmp_path: Path) -> Path:
@@ -59,3 +60,7 @@ def test_pruning_is_idempotent(tmp_path: Path) -> None:
 def test_directory_size_counts_every_file(tmp_path: Path) -> None:
     """NCNN artifacts are directories; the report's size column must not read as 0 MB."""
     assert size_mb(_exported(tmp_path)) > 0.002
+
+
+def test_an_ncnn_export_dir_is_named_after_its_variant() -> None:
+    assert ncnn_dir_name(Variant.parse("ncnn-fp16-640")) == "ncnn-fp16-640_ncnn_model"

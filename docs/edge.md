@@ -178,6 +178,11 @@ python3 -m mlops_cv.edge.track_view                             # the camera
 python3 -m mlops_cv.edge.track_view --replay uav0000009_03358_v # a replay file; exits at its end
 ```
 
+On the Pi 5 with the camera, before the video output exists (M, 4 min, n640): 30.0 frames/s read,
+0 dropped, 13.6 tracks/s (inference about 68 ms), core 0 at 16 %, cores 1–3 at
+91–94 %. A killed tracking process is tracking again 2.4 s later (1 s wait, then spawn and model
+load); the read rate doesn't move.
+
 The model lives at `/data/models/<model>-<imgsz>/ncnn-fp16-<imgsz>_ncnn_model`. Stop
 `mlops-cv-edge` before a manual run: the camera takes one reader.
 

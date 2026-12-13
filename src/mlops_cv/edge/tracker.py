@@ -72,11 +72,15 @@ class Tracker:
 
 
 def track(
-    detector: Detector, tracker: Tracker, frame_bgr: np.ndarray, timestamp: float
+    detector: Detector,
+    tracker: Tracker,
+    frame: np.ndarray,
+    timestamp: float,
+    to_rgb: int = cv2.COLOR_BGR2RGB,
 ) -> tuple[np.ndarray, dict[str, float]]:
-    """One BGR frame -> its ``(m, 7)`` tracks in source pixels, and each stage's ms."""
+    """One frame, ``to_rgb`` into RGB -> its ``(m, 7)`` tracks in source pixels, each stage's ms."""
     t0 = time.perf_counter()
-    rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+    rgb = cv2.cvtColor(frame, to_rgb)
     tensor = prepost.preprocess(rgb, detector.imgsz)
     t1 = time.perf_counter()
     raw = detector.forward(tensor)

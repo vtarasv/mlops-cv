@@ -154,6 +154,11 @@ class EdgeSettings(BaseModel):
     tracker: EdgeTrackerSettings = EdgeTrackerSettings()
     frame_size: tuple[int, int] = (1280, 720)  # width, height of the camera's frames and replay's
     replay_dir: Path = Path("/data/replay")  # one raw I420 file per test sequence
+    camera_mode: str = "1920:1080:10"  # rpicam-vid --mode: the IMX219's centre crop (ADR-001)
+    camera_fps: int = 30
+    models_dir: Path = Path("/data/models")  # <model>-<imgsz>/<variant>_ncnn_model per line
+    video_cores: tuple[int, ...] = (0,)  # the video process; OpenCV gets one thread per core
+    tracking_cores: tuple[int, ...] = (1, 2, 3)  # the tracking process: ncnn and OpenCV threads
 
     @model_validator(mode="after")
     def _two_lines(self) -> EdgeSettings:

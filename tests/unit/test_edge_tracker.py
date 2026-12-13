@@ -93,3 +93,14 @@ def test_the_tracker_floor_and_iou_are_the_runtime_predict_defaults() -> None:
     defaults = inspect.signature(NcnnDetector.predict).parameters
     assert EdgeTrackerSettings().conf_floor == defaults["conf"].default == 0.25
     assert NMS_IOU == defaults["iou"].default == 0.7
+
+
+def test_track_takes_the_live_path_s_i420_frames() -> None:
+    import cv2
+
+    bgr = np.zeros((32, 64, 3), np.uint8)
+    i420 = cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)
+    tracker = Tracker(EdgeTrackerSettings())
+    for i in range(2):
+        out, _ = track(FakeDetector(), tracker, i420, i / FPS, cv2.COLOR_YUV2RGB_I420)
+    assert out[:, :4].ravel().tolist() == pytest.approx([24, 8, 40, 24], abs=1e-3)

@@ -100,9 +100,11 @@ clock at 1 Hz to `thermal.csv` throughout (wall time and monotonic time per line
 RTC, so everything else uses the monotonic clock, and an unreadable sensor only skips a sample). It
 sits idle for `idle_s` (60 s), then warms up for `warmup.minutes` (20), forwarding one real frame
 through the warm-up detector (`warmup`). The warm-up and every pass run as subprocesses, so the
-driver itself never loads torch. Before each pass it checks the plateau rule: the temperature changed
-by less than 1 °C over the 5 min before the pass. The two ends are 10-s means, and the log must cover
-90 % of the window. A pass that fails the rule or exits non-zero runs once more at the end of the
+driver itself never loads torch. A pass starts only on a plateau: the temperature changed by less than
+1 °C over the last 5 min. The two ends are 10-s means, and the log must cover 90 % of the window.
+Between passes the SoC cools (scoring and uploads are light), so until the rule holds the driver
+runs the warm-up's detector as a heater, checking every 10 s, for at most `settle_max_s` (15 min).
+A pass that still starts off a plateau, or exits non-zero, runs once more at the end of the
 session. Each pass's check, times and exit code go to `session.json`, rewritten after every pass.
 A session refuses an `--out` that already holds one.
 

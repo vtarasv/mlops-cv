@@ -1,4 +1,4 @@
-"""A measurement session on the Pi: 1 Hz thermals, warm-up, plateau-checked passes, reruns."""
+"""A measurement session on the Pi: 1 Hz thermals, warm-up, passes that wait for a plateau."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 END_S = 10  # each end of the plateau window is a 10-s mean, so one noisy sample decides nothing
 MIN_COVER = 0.9  # share of the window's 1 Hz samples a check needs
+POLL_S = 10
 
 
 class Warmup(BaseModel):
@@ -43,6 +44,7 @@ class SessionConfig(BaseModel):
     warmup: Warmup
     plateau_s: float = 300
     plateau_c: float = 1.0
+    settle_max_s: float = 900  # the longest a pass waits for its plateau
     passes: list[Pass]
 
     @classmethod
@@ -77,6 +79,25 @@ def plateau(
     return Plateau(start_c=start, end_c=end, samples=len(temps), ok=abs(end - start) < max_change_c)
 
 
+def settle(
+    check: Callable[[], Plateau],
+    heat: Callable[[], subprocess.Popen],
+    poll_s: float,
+    max_s: float,
+) -> Plateau:
+    """Heat with the warm-up's load until the plateau rule holds, or ``max_s`` runs out."""
+    if (checked := check()).ok:
+        return checked
+    heater, deadline = heat(), time.monotonic() + max_s
+    try:
+        while not (checked := check()).ok and time.monotonic() < deadline:
+            time.sleep(poll_s)
+    finally:
+        heater.terminate()
+        heater.wait()
+    return checked
+
+
 def run_passes(
     passes: list[Pass],
     check: Callable[[], Plateau],
@@ -107,6 +128,13 @@ def run_passes(
     for p in failed:
         one(p, rerun=True)
     return records
+
+
+def warmup_argv(warmup: Warmup, minutes: float, out: Path) -> list[str]:
+    return [sys.executable, "-m", "mlops_cv.tuning.edge_tracking.warmup"] + [
+        *("--detector", warmup.detector, "--model-version", warmup.model_version),
+        *("--minutes", str(minutes), "--out", str(out)),
+    ]
 
 
 def pass_argv(p: Pass, out: Path) -> list[str]:
@@ -201,19 +229,22 @@ def main(argv: list[str] | None = None) -> int:
         warmup, stats = config.warmup, out / "warmup.json"
         logger.info(f"warm-up: {warmup.detector} v{warmup.model_version} {warmup.minutes} min")
         start = time.monotonic()
-        code = run_module(
-            [sys.executable, "-m", "mlops_cv.tuning.edge_tracking.warmup"]
-            + ["--detector", warmup.detector, "--model-version", warmup.model_version]
-            + ["--minutes", str(warmup.minutes), "--out", str(stats)]
-        )
+        code = run_module(warmup_argv(warmup, warmup.minutes, stats))
         if code:
             raise StartupError(f"the warm-up exited {code}: see the log above")
         record["warmup"] = json.loads(stats.read_text()) | summary(log.samples, start)
         save()
         run_passes(
             config.passes,
-            check=lambda: plateau(
-                log.samples, time.monotonic(), config.plateau_s, config.plateau_c
+            check=lambda: settle(
+                check=lambda: plateau(
+                    log.samples, time.monotonic(), config.plateau_s, config.plateau_c
+                ),
+                heat=lambda: subprocess.Popen(
+                    warmup_argv(warmup, config.settle_max_s / 60 + 1, out / "heat.json")
+                ),
+                poll_s=POLL_S,
+                max_s=config.settle_max_s,
             ),
             run=lambda ps: run_module(pass_argv(ps, out)),
             saved=save,

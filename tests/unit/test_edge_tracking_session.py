@@ -81,6 +81,44 @@ def test_a_pass_that_exits_non_zero_reruns_once_at_the_end() -> None:
     assert [(r.name, r.rerun, r.exit_code) for r in records][-1] == ("a", True, 1)
 
 
+class Heater:
+    def __init__(self) -> None:
+        self.stopped = False
+
+    def terminate(self) -> None:
+        self.stopped = True
+
+    def wait(self) -> int:
+        return 0
+
+
+def settle(oks: list[bool], max_s: float = 60) -> tuple[Plateau, list[Heater]]:
+    """``session.settle`` over plateau checks that come out as ``oks``, recording heaters."""
+    checks, heaters = iter(oks), []
+    checked = session.settle(
+        check=lambda: Plateau(start_c=70, end_c=70, samples=300, ok=next(checks)),
+        heat=lambda: heaters.append(Heater()) or heaters[-1],
+        poll_s=0,
+        max_s=max_s,
+    )
+    return checked, heaters
+
+
+def test_settle_starts_no_heater_on_a_plateau() -> None:
+    checked, heaters = settle([True])
+    assert checked.ok and not heaters
+
+
+def test_settle_heats_until_the_plateau_holds_then_stops_the_heater() -> None:
+    checked, heaters = settle([False, False, True])
+    assert checked.ok and len(heaters) == 1 and heaters[0].stopped
+
+
+def test_settle_gives_up_after_max_s_with_the_failed_check() -> None:
+    checked, heaters = settle([False] * 3, max_s=0)
+    assert not checked.ok and heaters[0].stopped
+
+
 def test_pass_argv_runs_a_package_module_and_fills_in_the_session_dir() -> None:
     p = Pass(name="noise", argv=["tuning.edge_tracking.bench", "--out", "{out}/noise-1"])
     assert session.pass_argv(p, Path("/data/s"))[1:] == [

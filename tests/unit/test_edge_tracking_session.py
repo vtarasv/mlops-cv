@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -64,6 +67,20 @@ def test_passes_run_in_order_and_failed_plateaus_rerun_once_at_the_end() -> None
     assert saved == [1, 2, 3, 4]  # the record is written after every pass
 
 
+def test_a_pass_that_exits_non_zero_reruns_once_at_the_end() -> None:
+    passes = [Pass(name=n, argv=["edge.bench"]) for n in ("a", "b")]
+    codes = iter([1, 0, 1])
+    ran = []
+    records = session.run_passes(
+        passes,
+        check=lambda: Plateau(start_c=80, end_c=80, samples=300, ok=True),
+        run=lambda p: ran.append(p.name) or next(codes),
+        saved=lambda rs: None,
+    )
+    assert ran == ["a", "b", "a"]
+    assert [(r.name, r.rerun, r.exit_code) for r in records][-1] == ("a", True, 1)
+
+
 def test_pass_argv_runs_a_package_module_and_fills_in_the_session_dir() -> None:
     p = Pass(name="noise", argv=["tuning.edge_tracking.bench", "--out", "{out}/noise-1"])
     assert session.pass_argv(p, Path("/data/s"))[1:] == [
@@ -91,6 +108,92 @@ def test_thermal_log_writes_a_line_a_second(tmp_path: Path, monkeypatch) -> None
     with session.ThermalLog(tmp_path / "thermal.csv") as log:
         time.sleep(1.5)
     lines = (tmp_path / "thermal.csv").read_text().splitlines()
-    assert lines[0] == "t,temp_c,arm_mhz"
+    assert lines[0] == "t,mono,temp_c,arm_mhz"
     assert len(lines) == 3 and lines[1].endswith(",61.25,2400.0")
     assert [c for _, c in log.samples] == [61.25, 61.25]
+
+
+def test_thermal_log_survives_an_unreadable_sensor(tmp_path: Path, monkeypatch) -> None:
+    temp, clock = tmp_path / "temp", tmp_path / "clock"
+    clock.write_text("2400000\n")
+    monkeypatch.setattr(edge_bench, "TEMP", temp)  # not there yet: the first read fails
+    monkeypatch.setattr(edge_bench, "ARM_CLOCK", clock)
+    with session.ThermalLog(tmp_path / "thermal.csv") as log:
+        time.sleep(0.5)
+        temp.write_text("61250\n")
+        time.sleep(1.0)
+    assert [c for _, c in log.samples] == [61.25]
+
+
+def test_the_driver_never_imports_torch_or_the_detectors() -> None:
+    code = (
+        "import sys, mlops_cv.tuning.edge_tracking.session; "
+        "print(sorted({'torch', 'ultralytics', 'mlops_cv.tuning.edge_tracking.detectors'} "
+        "& sys.modules.keys()))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
+
+
+@pytest.fixture
+def driver(tmp_path: Path, monkeypatch) -> list[list[str]]:
+    """``session.main`` with sysfs faked and every subprocess recorded; the second pass fails."""
+    temp, clock = tmp_path / "temp", tmp_path / "clock"
+    temp.write_text("61250\n")
+    clock.write_text("2400000\n")
+    monkeypatch.setattr(edge_bench, "TEMP", temp)
+    monkeypatch.setattr(edge_bench, "ARM_CLOCK", clock)
+    (tmp_path / "s.yaml").write_text(
+        "idle_s: 0\nwarmup: {detector: torch, model_version: '5', minutes: 0}\nplateau_s: 1\n"
+        "passes:\n  - {name: a, argv: [edge.bench]}\n  - {name: b, argv: [edge.bench, '{out}']}\n"
+    )
+    calls: list[list[str]] = []
+
+    def run(argv: list[str]) -> int:
+        calls.append(argv)
+        if argv[2].endswith(".warmup"):
+            Path(argv[-1]).write_text(json.dumps({"variant": "torch-fp32-640", "forwards": 3}))
+        return int(argv[-1].endswith("out"))
+
+    monkeypatch.setattr(session, "run_module", run)
+    return calls
+
+
+def test_main_warms_up_in_a_subprocess_then_runs_and_reruns_passes(tmp_path, driver) -> None:
+    out = tmp_path / "out"
+    assert session.main([str(tmp_path / "s.yaml"), "--out", str(out)]) == 0
+    assert [argv[2] for argv in driver] == ["mlops_cv.tuning.edge_tracking.warmup"] + [
+        "mlops_cv.edge.bench"
+    ] * 3
+    assert driver[0][3:] == [
+        *("--detector", "torch", "--model-version", "5"),
+        *("--minutes", "0.0", "--out", str(out / "warmup.json")),
+    ]
+    record = json.loads((out / "session.json").read_text())
+    assert record["warmup"]["forwards"] == 3
+    assert [(p["name"], p["rerun"], p["exit_code"]) for p in record["passes"]] == [
+        ("a", False, 0),
+        ("b", False, 1),
+        ("b", True, 1),
+    ]
+
+
+def test_main_refuses_an_out_that_holds_a_session(tmp_path, driver, caplog) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "session.json").write_text("{}")
+    assert session.main([str(tmp_path / "s.yaml"), "--out", str(out)]) == 2
+    assert "new --out" in caplog.text and not driver
+
+
+def test_warm_up_reports_forward_times() -> None:
+    from mlops_cv.tuning.edge_tracking.warmup import warm_up
+
+    class Sleeper:
+        imgsz = 32
+
+        def forward(self, tensor: object) -> None:
+            time.sleep(0.01)
+
+    stats = warm_up(Sleeper(), None, 0.1)  # type: ignore[arg-type]
+    assert 5 <= stats["forwards"] <= 10 and 10 <= stats["p50_ms"] < 20

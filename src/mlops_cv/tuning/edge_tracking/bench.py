@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import logging
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as package_version
 from pathlib import Path
 from typing import Any
 
@@ -29,18 +26,8 @@ logger = logging.getLogger(__name__)
 TORCH_DETECTOR, TRUE_FP32_DETECTOR, SERVED_DETECTOR = "torch", "ncnn-truefp32", "ncnn-served"
 DETECTORS = (TORCH_DETECTOR, TRUE_FP32_DETECTOR, SERVED_DETECTOR)
 TRUE_FP32 = "truefp32"  # a measured precision, never a published variant
-# What moves a reading; the torch venv and the edge image hold different builds of each.
-PACKAGES = (
-    "torch",
-    "ultralytics",
-    "ncnn",
-    "numpy",
-    "opencv-python",
-    "opencv-python-headless",
-    "scipy",
-    "supervision",
-    "trackers",
-)
+# The torch venv and the edge image hold different builds of each.
+PACKAGES = ("torch", "ultralytics", *edge_bench.VERSIONED_PACKAGES)
 WARM_FORWARDS = 5  # untimed: first-call allocations stay out of the pass
 
 
@@ -62,13 +49,8 @@ def installed_packages() -> dict[str, str]:
     """The installed ``PACKAGES`` and the loaded OpenCV, with their versions."""
     import cv2
 
-    versions = {
-        "cv2": cv2.__version__
-    }  # the image's OpenCV is a Yocto build with no wheel metadata
-    for pkg in PACKAGES:
-        with contextlib.suppress(PackageNotFoundError):
-            versions[pkg] = package_version(pkg)
-    return versions
+    # the image's OpenCV is a Yocto build with no wheel metadata
+    return {"cv2": cv2.__version__} | edge_bench.installed_versions(PACKAGES)
 
 
 def load_detector(name: str, version: Any, threads: int) -> tuple[Detector, str]:

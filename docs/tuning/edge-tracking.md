@@ -96,12 +96,15 @@ and ids on every frame, boxes within 0.001 px (M).
 
 `session` runs one measurement session in the Python that starts it, so Session A (NCNN) runs on the
 image's `python3` and Session B (PyTorch) in `/data/torch/venv`. It logs SoC temperature and ARM
-clock at 1 Hz to `thermal.csv` throughout. It sits idle for `idle_s` (60 s), then warms up for
-`warmup.minutes` (20) forwarding one real frame through the warm-up detector. Then it runs each pass
-as a subprocess, in order. Before each pass it checks the plateau rule: the temperature changed by
-less than 1 °C over the 5 min before the pass. The two ends are 10-s means, and the log must cover
-90 % of the window. A pass that fails the rule runs once more at the end of the session. Each pass's
-check, times and exit code go to `session.json`, rewritten after every pass.
+clock at 1 Hz to `thermal.csv` throughout (wall time and monotonic time per line; the Pi has no
+RTC, so everything else uses the monotonic clock, and an unreadable sensor only skips a sample). It
+sits idle for `idle_s` (60 s), then warms up for `warmup.minutes` (20), forwarding one real frame
+through the warm-up detector (`warmup`). The warm-up and every pass run as subprocesses, so the
+driver itself never loads torch. Before each pass it checks the plateau rule: the temperature changed
+by less than 1 °C over the 5 min before the pass. The two ends are 10-s means, and the log must cover
+90 % of the window. A pass that fails the rule or exits non-zero runs once more at the end of the
+session. Each pass's check, times and exit code go to `session.json`, rewritten after every pass.
+A session refuses an `--out` that already holds one.
 
 A session file lists the passes. Each is a module under `mlops_cv` and its arguments; `{out}` is
 the session directory. `configs/tuning/edge-tracking/session-a.yaml` is the NCNN session. Per cell

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import os
 import signal
 import subprocess
 import sys
@@ -19,15 +18,8 @@ import numpy as np
 import yaml
 from pydantic import BaseModel
 
-from mlops_cv.config import get_settings
-from mlops_cv.data.visdrone_vid import split_sequences
 from mlops_cv.edge import bench as edge_bench
-from mlops_cv.edge.tracker import Detector
-from mlops_cv.optimize.variants import EDGE
-from mlops_cv.serving import prepost
-from mlops_cv.startup import exits_on_startup_error
-from mlops_cv.tracking import champion, client
-from mlops_cv.tuning.edge_tracking import bench
+from mlops_cv.startup import StartupError, exits_on_startup_error
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +60,7 @@ class Plateau(BaseModel):
 class PassRecord(BaseModel):
     name: str
     rerun: bool
-    start: float
+    start: float  # monotonic s, the thermal log's mono column
     end: float
     exit_code: int
     plateau: Plateau
@@ -91,11 +83,11 @@ def run_passes(
     run: Callable[[Pass], int],
     saved: Callable[[list[PassRecord]], None],
 ) -> list[PassRecord]:
-    """Every pass in order, then once more each whose plateau check failed."""
+    """Every pass in order, then once more each that failed its plateau check or exited non-zero."""
     records: list[PassRecord] = []
 
     def one(p: Pass, rerun: bool) -> PassRecord:
-        checked, start = check(), time.time()
+        checked, start = check(), time.monotonic()
         logger.info(f"pass {p.name}{' (rerun)' if rerun else ''}: plateau {checked}")
         code = run(p)
         records.append(
@@ -103,7 +95,7 @@ def run_passes(
                 name=p.name,
                 rerun=rerun,
                 start=start,
-                end=time.time(),
+                end=time.monotonic(),
                 exit_code=code,
                 plateau=checked,
             )
@@ -111,7 +103,7 @@ def run_passes(
         saved(records)
         return records[-1]
 
-    failed = [p for p in passes if not one(p, rerun=False).plateau.ok]
+    failed = [p for p in passes if not (r := one(p, rerun=False)).plateau.ok or r.exit_code]
     for p in failed:
         one(p, rerun=True)
     return records
@@ -136,18 +128,22 @@ class ThermalLog:
         new = not self.path.exists()
         self._file = self.path.open("a", buffering=1)
         if new:
-            self._file.write("t,temp_c,arm_mhz\n")
+            self._file.write("t,mono,temp_c,arm_mhz\n")
         self._thread.start()
         return self
 
     def _run(self) -> None:
         due = time.monotonic()
         while True:
-            t = time.time()
-            temp_c = int(edge_bench.TEMP.read_text()) / 1000
-            mhz = int(edge_bench.ARM_CLOCK.read_text()) / 1000
-            self.samples.append((t, temp_c))
-            self._file.write(f"{t:.3f},{temp_c},{mhz}\n")
+            try:
+                temp_c = int(edge_bench.TEMP.read_text()) / 1000
+                mhz = int(edge_bench.ARM_CLOCK.read_text()) / 1000
+                mono = time.monotonic()
+                self.samples.append((mono, temp_c))
+                # wall time only here: the Pi has no RTC, and NTP steps the clock after boot
+                self._file.write(f"{time.time():.3f},{mono:.3f},{temp_c},{mhz}\n")
+            except OSError as exc:
+                logger.warning(f"thermal sample skipped: {exc}")
             due += 1.0
             if self._stop.wait(max(0.0, due - time.monotonic())):
                 return
@@ -158,24 +154,16 @@ class ThermalLog:
         self._file.close()
 
 
-def warm_up(detector: Detector, tensor: np.ndarray, seconds: float) -> dict[str, float]:
-    """Forward one frame for ``seconds``: forward p50 over all and over the last minute."""
-    ms: list[tuple[float, float]] = []
-    t0 = time.monotonic()
-    while (now := time.monotonic()) - t0 < seconds:
-        detector.forward(tensor)
-        ms.append((now, 1000 * (time.monotonic() - now)))
-    last = [m for t, m in ms if t > ms[-1][0] - 60]
-    return {
-        "forwards": len(ms),
-        "p50_ms": float(np.median([m for _, m in ms])),
-        "last_min_p50_ms": float(np.median(last)),
-    }
-
-
 def summary(samples: list[tuple[float, float]], start: float) -> dict[str, float]:
     temps = [c for t, c in samples if t >= start]
+    if not temps:
+        return {}
     return {"min_c": min(temps), "mean_c": float(np.mean(temps)), "max_c": max(temps)}
+
+
+def run_module(argv: list[str]) -> int:
+    """One pass or the warm-up, in a fresh interpreter: torch never loads in the driver."""
+    return subprocess.run(argv).returncode
 
 
 @exits_on_startup_error
@@ -190,11 +178,13 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     if not args.log_only and args.config is None:
         p.error("a session file is needed unless --log-only")
-    args.out.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ)  # ultralytics' import sets OMP_NUM_THREADS=1, which would cap the passes
+    out: Path = args.out
+    if not args.log_only and (out / "session.json").exists():
+        raise StartupError(f"{out} already holds a session: give a new --out")
+    out.mkdir(parents=True, exist_ok=True)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # stopping by PID still closes the log
 
-    with ThermalLog(args.out / "thermal.csv") as log:
+    with ThermalLog(out / "thermal.csv") as log:
         if args.log_only:
             threading.Event().wait()
         config = SessionConfig.load(args.config)
@@ -203,28 +193,29 @@ def main(argv: list[str] | None = None) -> int:
         def save(passes: list[PassRecord] | None = None) -> None:
             if passes is not None:
                 record["passes"] = [r.model_dump() for r in passes]
-            (args.out / "session.json").write_text(json.dumps(record, indent=1))
+            (out / "session.json").write_text(json.dumps(record, indent=1))
 
-        start = time.time()
+        start = time.monotonic()
         time.sleep(config.idle_s)
         record["idle"] = summary(log.samples, start)
-        settings = get_settings()
-        client.connect(settings, experiment=False)
-        version = champion.resolve(settings, config.warmup.model_version, target=EDGE)
-        threads = edge_bench.build_parser(settings).get_default("threads")
-        detector, variant = bench.load_detector(config.warmup.detector, version, threads)
-        sequence = split_sequences(settings.data.raw_dir, edge_bench.SPLIT)[0]
-        tensor = prepost.preprocess(prepost.load_image(min(sequence.glob("*.jpg"))), detector.imgsz)
-        start = time.time()
-        logger.info(f"warm-up: {variant} for {config.warmup.minutes} min")
-        warmed = warm_up(detector, tensor, 60 * config.warmup.minutes)
-        record["warmup"] = {"variant": variant, **warmed, **summary(log.samples, start)}
-        del detector
+        warmup, stats = config.warmup, out / "warmup.json"
+        logger.info(f"warm-up: {warmup.detector} v{warmup.model_version} {warmup.minutes} min")
+        start = time.monotonic()
+        code = run_module(
+            [sys.executable, "-m", "mlops_cv.tuning.edge_tracking.warmup"]
+            + ["--detector", warmup.detector, "--model-version", warmup.model_version]
+            + ["--minutes", str(warmup.minutes), "--out", str(stats)]
+        )
+        if code:
+            raise StartupError(f"the warm-up exited {code}: see the log above")
+        record["warmup"] = json.loads(stats.read_text()) | summary(log.samples, start)
         save()
         run_passes(
             config.passes,
-            check=lambda: plateau(log.samples, time.time(), config.plateau_s, config.plateau_c),
-            run=lambda ps: subprocess.run(pass_argv(ps, args.out), env=env).returncode,
+            check=lambda: plateau(
+                log.samples, time.monotonic(), config.plateau_s, config.plateau_c
+            ),
+            run=lambda ps: run_module(pass_argv(ps, out)),
             saved=save,
         )
     logger.info("session done")

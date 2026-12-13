@@ -95,8 +95,8 @@ make optimize MODEL=runs:/<run_id>/weights/best.pt RUN_ID=<run_id> TARGET=edge
 uv run python -m mlops_cv.optimize --variants trt-fp16-1280
 ```
 
-`--model` takes an MLflow model URI with a training run; with none, the target's champion alias
-is optimized — and if no champion has been promoted yet - exits.
+`--model` takes an MLflow model URI with a training run; with none, the champion of the target's served
+model line is optimized — and if no champion has been promoted yet - exits.
 The pipeline passes the gate winner's own `runs:/` weights URI instead. `--run-id`
 names the model version's training run — the record lands on a **child** of it, and
 re-optimizing the same version reuses that child rather than adding a sibling. Without it the

@@ -37,8 +37,3 @@ def test_nested_data_override_from_os(tmp_path: Path, monkeypatch: pytest.Monkey
 
 def test_model_defaults_when_no_file(tmp_path: Path) -> None:
     assert load_settings(base_dir=tmp_path).log_level == "INFO"  # empty dir -> model defaults
-
-
-def test_mlflow_champion_alias_default(tmp_path: Path) -> None:
-    # The registry alias marking the deployed model for the champion/challenger gate.
-    assert load_settings(base_dir=tmp_path).mlflow.champion_alias == "champion"

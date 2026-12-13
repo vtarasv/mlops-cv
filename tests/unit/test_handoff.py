@@ -183,5 +183,5 @@ def test_optimize_defaults_to_the_champion_alias_without_addressing() -> None:
 
     settings = _settings()
     args = build_parser(settings).parse_args([])
-    expected = "models:/aerial-object-detector-server@champion"
+    expected = "models:/aerial-object-detector-server@champion-yolo26m-1280"
     assert model_uri(args, settings) == expected

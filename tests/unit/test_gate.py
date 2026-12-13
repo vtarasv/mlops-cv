@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mlops_cv.config import Settings
+from mlops_cv.config.settings import ModelLine
 from mlops_cv.evaluation.gate import (
     GateThresholds,
     evaluate_gate,
@@ -12,6 +13,10 @@ from mlops_cv.evaluation.gate import (
     promote,
 )
 from mlops_cv.startup import StartupError
+
+N640 = ModelLine("yolo26n", 640)
+LINE_PARAMS = {"model": "/repo/runs/yolo26n.pt", "imgsz": "1280"}
+LINE_ALIAS = "champion-yolo26n-1280"
 
 
 def _metrics(
@@ -93,27 +98,35 @@ def test_summary_mentions_pass_and_fail() -> None:
 # --- the champion's headline ---
 
 
-def test_champion_metrics_are_read_off_its_training_run(registry) -> None:
-    registry.promote(version="7", run_id="train-7")
+def test_champion_metrics_are_read_off_its_lines_training_run(registry) -> None:
+    registry.promote(version="7", run_id="train-7", alias="champion-yolo26n-640")
     registry.runs["train-7"].data.metrics["test/mAP50-95"] = 0.41
 
-    assert fetch_champion_metrics(Settings(), "server", registry=registry) == {
+    assert fetch_champion_metrics(Settings(), "edge", N640, registry=registry) == {
         "test/mAP50-95": 0.41
     }
 
 
+def test_another_lines_champion_is_never_compared(registry) -> None:
+    """mAP across lines means nothing: a 1280 champion must not block a 640 challenger."""
+    registry.promote(version="1", run_id="train-1", alias="champion-yolo26n-1280")
+    registry.runs["train-1"].data.metrics["test/mAP50-95"] = 0.26
+
+    assert fetch_champion_metrics(Settings(), "edge", N640, registry=registry) is None
+
+
 def test_no_champion_is_the_bootstrap_answer(registry) -> None:
     """The one consumer for which an empty registry is an answer, not a refusal."""
-    assert fetch_champion_metrics(Settings(), "server", registry=registry) is None
+    assert fetch_champion_metrics(Settings(), "server", N640, registry=registry) is None
 
 
 def test_a_champion_whose_training_run_is_gone_is_not_mistaken_for_no_champion(registry) -> None:
     """Reading a pruned run as "no champion" would hand the challenger a silent bootstrap win."""
-    registry.promote(version="7", run_id="train-7")
+    registry.promote(version="7", run_id="train-7", alias="champion-yolo26n-640")
     del registry.runs["train-7"]
 
     with pytest.raises(StartupError, match="train-7"):
-        fetch_champion_metrics(Settings(), "server", registry=registry)
+        fetch_champion_metrics(Settings(), "server", N640, registry=registry)
 
 
 # --- promotion ---
@@ -127,9 +140,9 @@ SERVED = {
 
 def _challenger(registry, tags=SERVED["server"], gate: str | None = "True") -> None:
     """v7 on its own training run, which evaluation tagged with ``gate``; v6 is the champion."""
-    registry.promote(version="6")
+    registry.promote(version="6", alias=LINE_ALIAS)
     registry.add_run(
-        "train-7", tags={} if gate is None else {"gate.passed": gate}, params={"imgsz": "1280"}
+        "train-7", tags={} if gate is None else {"gate.passed": gate}, params=LINE_PARAMS
     )
     registry.add_version(version="7", run_id="train-7", tags=tags)
 
@@ -142,7 +155,7 @@ def test_promotion_refuses_a_version_missing_its_targets_served_tag(registry, ta
 
     with pytest.raises(StartupError, match=next(iter(SERVED[target]))):
         promote(Settings(), "7", target, registry=registry)
-    assert registry.aliases["champion"] == "6"
+    assert registry.aliases[LINE_ALIAS] == "6"
 
 
 @pytest.mark.parametrize("target", sorted(SERVED))
@@ -152,7 +165,7 @@ def test_promotion_needs_only_the_targets_own_served_tag(registry, target) -> No
 
     promote(Settings(), "7", target, registry=registry)
 
-    assert registry.aliases["champion"] == "7"
+    assert registry.aliases[LINE_ALIAS] == "7"
 
 
 def test_promotion_reads_the_served_tag_at_the_training_imgsz(registry) -> None:
@@ -170,7 +183,7 @@ def test_promotion_refuses_a_version_without_a_passing_gate(registry, gate: str 
 
     with pytest.raises(StartupError, match="gate"):
         promote(Settings(), "7", "server", registry=registry)
-    assert registry.aliases["champion"] == "6"
+    assert registry.aliases[LINE_ALIAS] == "6"
 
 
 def test_promotion_moves_the_alias_to_a_servable_gate_winner(registry) -> None:
@@ -178,4 +191,17 @@ def test_promotion_moves_the_alias_to_a_servable_gate_winner(registry) -> None:
 
     promote(Settings(), "7", "server", registry=registry)
 
-    assert registry.aliases["champion"] == "7"
+    assert registry.aliases[LINE_ALIAS] == "7"
+
+
+def test_promotion_moves_only_the_versions_own_line(registry) -> None:
+    """A 640 winner takes its line's alias and leaves the 1280 line's champion in place."""
+    registry.promote(version="1", alias=LINE_ALIAS)
+    registry.add_run("train-3", tags={"gate.passed": "True"}, params=LINE_PARAMS | {"imgsz": "640"})
+    registry.add_version(
+        version="3", run_id="train-3", tags={"optimize.ncnn_fp16_640": "runs:/r/x"}
+    )
+
+    promote(Settings(), "3", "edge", registry=registry)
+
+    assert registry.aliases == {LINE_ALIAS: "1", "champion-yolo26n-640": "3"}

@@ -102,7 +102,8 @@ and payloads through the module, never by hand at a call site.
 - `tracking/metric_keys.py`: MLflow metric keys. The gate reads champions back by these keys, so a
   rename silently turns every gate into a bootstrap win.
 - `tracking/client.py`: MLflow session setup; the only place a registry client is built.
-- `tracking/champion.py`: champion alias → model version → training run.
+- `tracking/champion.py`: the per-line champion alias `champion-<model>-<imgsz>`; alias → model
+  version → training run.
 - `tracking/records.py`: child record runs under a training run.
 - `tracking/data_version.py`: the dataset profile published as a data version.
 - `optimize/variants.py`: variant names and registry tag grammar (the Pi decodes these).

@@ -110,7 +110,7 @@ class FakeRegistry:
         run_id: str | None = "train-run",
         tags: Mapping[str, str] | None = None,
         *,
-        alias: str = "champion",
+        alias: str = "champion-yolo26m-1280",  # the server's served line
     ) -> FakeVersion:
         """Register a version and point ``alias`` at it."""
         entity = self.add_version(version, run_id, tags)

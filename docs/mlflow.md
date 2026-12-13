@@ -79,15 +79,21 @@ once in `mlops_cv.tracking.champion`:
 
 ```mermaid
 flowchart LR
-    alias["registry alias\n'champion'"] --> version["model version\n(tags: published artifacts)"]
+    alias["registry alias\n'champion-&lt;model&gt;-&lt;imgsz&gt;'"] --> version["model version\n(tags: published artifacts)"]
     version -- "run that produced it" --> train["training run\n(metrics, data.version tag)"]
     train --> children["record runs\n(optimize, monitor)"]
 ```
 
 Each deployment target has its own registered model, `aerial-object-detector-<target>`
-(`MLFLOW__REGISTERED_MODEL_PREFIX`), with its own champion alias and gate: the server's
-services and the drift monitor resolve `-server`, the edge tools `-edge`.
-The training run's `imgsz` param is the size the champion is served at (`champion.training_imgsz`).
+(`MLFLOW__REGISTERED_MODEL_PREFIX`): the server's services and the drift monitor resolve `-server`,
+the edge tools `-edge`. Within it, each model line (model size + imgsz, read off the training run's
+`model` and `imgsz` params by `champion.training_line`) has its own champion alias
+`champion-<model>-<imgsz>`, built only by `champion.alias`. A process resolving "the champion"
+of a target goes through the line that target serves. Lines are never compared with each other:
+mAP cannot say which one a device can run (see [evaluation](evaluation.md#the-gate)).
+
+Registries from before per-line champions carry one bare `champion` alias per target;
+`uv run python scripts/migrate_champion_aliases.py` moves each to its line's alias, once.
 
 ## Persistence & teardown
 

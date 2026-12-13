@@ -100,9 +100,9 @@ tune: mlflow-up
 	uv run python -m mlops_cv.tuning.yolo26_visdrone_vid.tune configs/tuning/$(STAGE).yaml
 
 # Evaluate an MLflow model -> test metrics + report + gate + demo videos + TP/FP crops in MLflow.
-# Pass MODEL=<models:/aerial-object-detector-server@champion | runs:/<run_id>/weights/best.pt>.
+# Pass MODEL=<models:/aerial-object-detector-server@champion-yolo26m-1280 | runs:/<run_id>/weights/best.pt>.
 # Add RUN_ID=<train run id> to log onto that run (one run per model version) instead of a new one,
-# TARGET=<server|edge> to gate against that target's champion, HEAD=<one-to-one|one-to-many>.
+# TARGET=<server|edge> to gate against the champion of its line on that target, HEAD=<one-to-one|one-to-many>.
 eval: mlflow-up
 	uv run python -m mlops_cv.evaluation --model "$(MODEL)" $(if $(RUN_ID),--run-id "$(RUN_ID)") \
 		$(if $(TARGET),--target "$(TARGET)") $(if $(HEAD),--head "$(HEAD)")
@@ -116,7 +116,7 @@ optimize: mlflow-up
 		$(if $(RUN_ID),--run-id "$(RUN_ID)") $(if $(VARIANTS),--variants "$(VARIANTS)") \
 		$(if $(TARGET),--target "$(TARGET)") $(if $(HEAD),--head "$(HEAD)")
 
-# Point the champion alias at RUN_ID=<train run>'s model version. Refuses one whose run lacks a
+# Point its model line's champion alias at RUN_ID=<train run>'s model version. Refuses one whose run lacks a
 # passing gate verdict (`make eval ... RUN_ID=<id>`) or that is not servable (`make optimize`).
 promote: mlflow-up
 	uv run python -m mlops_cv.evaluation.promote --run-id "$(RUN_ID)" $(if $(TARGET),--target "$(TARGET)")

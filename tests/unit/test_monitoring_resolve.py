@@ -50,7 +50,7 @@ def test_resolves_the_champions_baseline_from_the_alias_alone(registry, champion
 def test_the_walk_starts_at_the_champion_alias(registry, champion) -> None:
     """Restart-to-pick-up: the monitor judges whoever is champion now, like the service."""
     resolve_baseline(Settings(), registry=registry)
-    assert registry.asked == [("alias", "aerial-object-detector-server", "champion")]
+    assert registry.asked == [("alias", "aerial-object-detector-server", "champion-yolo26m-1280")]
 
 
 def test_the_baseline_is_read_from_the_data_versions_profile(

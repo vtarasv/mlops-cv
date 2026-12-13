@@ -35,7 +35,7 @@ class Detector(Protocol):
 class Tracker:
     """ByteTrack per merged class: rows keep their class, ids are unique across classes."""
 
-    def __init__(self, settings: EdgeTrackerSettings, num_classes: int = len(YOLO_NAMES)) -> None:
+    def __init__(self, settings: EdgeTrackerSettings) -> None:
         from trackers import ByteTrackTracker
 
         self.settings = settings
@@ -48,7 +48,7 @@ class Tracker:
                 minimum_iou_threshold=settings.minimum_iou_threshold,
                 high_conf_det_threshold=settings.high_conf_det_threshold,
             )
-            for _ in range(num_classes)
+            for _ in YOLO_NAMES
         ]
 
     def update(self, detections: np.ndarray, timestamp: float) -> np.ndarray:

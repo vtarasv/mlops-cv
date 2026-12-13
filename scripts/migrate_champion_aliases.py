@@ -7,11 +7,13 @@ from __future__ import annotations
 
 from mlops_cv.config import get_settings
 from mlops_cv.optimize.variants import TARGETS
+from mlops_cv.startup import exits_on_startup_error
 from mlops_cv.tracking import champion, client
 
 OLD_ALIAS = "champion"
 
 
+@exits_on_startup_error
 def main() -> int:
     settings = get_settings()
     reg = client.registry(settings)

@@ -124,11 +124,9 @@ def evaluate_gate(
 def fetch_champion_metrics(
     settings: Settings, target: str, line: ModelLine, *, registry: Any | None = None
 ) -> dict[str, float] | None:
-    """``line``'s champion's training-run metrics, or ``None`` when the line has no champion yet.
+    """``line``'s champion's training-run metrics; ``None`` (no champion yet) is a bootstrap win.
 
     Only the challenger's own line: mAP cannot weigh one line's servability against another's.
-    ``None`` means exactly "no champion yet" → :func:`evaluate_gate` treats the candidate as a
-    bootstrap.
     """
     from mlops_cv.startup import StartupError
     from mlops_cv.tracking import champion
@@ -167,5 +165,6 @@ def promote(
             f"not promoting {name} v{version}: it is not servable (missing {tag}). "
             f"Run `make optimize {weights}`."
         )
-    reg.set_registered_model_alias(name, champion.alias(line), str(version))
-    logger.info(f"promoted {name} v{version} -> alias {champion.alias(line)!r}")
+    line_alias = champion.alias(line)
+    reg.set_registered_model_alias(name, line_alias, str(version))
+    logger.info(f"promoted {name} v{version} -> alias {line_alias!r}")

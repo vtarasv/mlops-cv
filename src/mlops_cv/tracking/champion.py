@@ -1,7 +1,4 @@
-"""The champion, resolved: alias -> model version -> the training run that produced it.
-
-Each model line has its own champion alias, built here and nowhere else.
-"""
+"""Each model line's champion, resolved: alias -> model version -> its training run."""
 
 from __future__ import annotations
 
@@ -48,8 +45,7 @@ def resolve(
     line: ModelLine | None = None,
     registry: Any | None = None,
 ) -> ModelVersion:
-    """``line``'s champion (default: the served line's) — or, given a number, that registered
-    version — as the full entity.
+    """``line``'s champion (default: the served line's), or version ``version``, as the entity.
 
     The entity, not its number: its tags carry the published-artifact addresses and its
     ``run_id`` names the training run. Raises :class:`StartupError` when the alias points at

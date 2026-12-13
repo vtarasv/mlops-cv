@@ -45,7 +45,7 @@ its own, holding all its model lines.
 the edge always scores one-to-many (NCNN has no end2end export). The run is tagged `eval.head`.
 The split is scored at the model's training imgsz, read off its training run (`--imgsz`
 overrides). The model's line (its size and imgsz, from the same run's params) picks the champion
-it is gated against.
+it is gated against, so `--model` must trace back to a training run, even with `--imgsz`.
 
 `--model` is an MLflow URI: a registry ref (`models:/<name>@<alias>`, `models:/<name>/<version>`) or a
 run URI (`runs:/<id>/<path>`); the model's `best.pt` is downloaded automatically. The run logs to the server

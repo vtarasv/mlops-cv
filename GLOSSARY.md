@@ -427,6 +427,40 @@ _Avoid_: viewer, labeling tool
 
 ### Edge tracking
 
+**Frame source**:
+Where the edge device's frames come from: the live camera, or a sequence replayed from disk at its
+own frame rate. Both feed the same pipeline.
+_Avoid_: producer (that publishes onto the stream), input, feed
+
+**Video path**:
+The part of the edge pipeline that turns each frame from the frame source into the video the
+operator watches. It never waits for the tracking path.
+_Avoid_: stream (that is the bus), display pipeline
+
+**Tracking path**:
+The part of the edge pipeline that runs the detector and the tracker on the newest frame and
+passes its tracks to the video path. Frames that arrive while it is busy are skipped.
+_Avoid_: inference loop, detector thread
+
+**Overlay**:
+The newest tracks drawn over the video: each track's box, class and id. Drawn either into the
+frames before encoding or by the browser over the playing video.
+_Avoid_: annotation, HUD
+
+**Operator page**:
+The web page the operator opens on the edge device: the video, the overlay and the pipeline's
+live figures.
+_Avoid_: dashboard, viewer, UI
+
+**IDR frame**:
+An encoded frame a decoder can start from without any earlier frame. A viewer that joins the
+video waits for the next one.
+_Avoid_: keyframe, key frame (that is the auto-labeler's detector frame), I-frame
+
+**IDR interval**:
+The time between two IDR frames in the encoded video.
+_Avoid_: key-frame interval (that is the auto-labeler's), GOP size
+
 **Frame-to-tracks rate**:
 How many frames per second the edge device turns into tracks, counted from a frame entering the
 pipeline to its tracks leaving the tracker. It is the speed two pipelines are compared on.

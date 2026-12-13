@@ -106,6 +106,14 @@ def test_scores_land_under_the_tracking_keys() -> None:
     } <= keys
 
 
+def test_reading_keys_are_built_from_the_scorers_own_fields() -> None:
+    assert track_scores.READINGS == ("HOTA", "DetA", "AssA", "IDF1", "IDSW")
+    assert track_scores.reading_key("p", "IDF1") == "p/IDF1"
+    assert track_scores.reading_key("p", "AssA", "vehicle") == "p/vehicle/AssA"
+    with pytest.raises(ValueError, match="MOTA"):
+        track_scores.reading_key("p", "MOTA")
+
+
 def test_bootstrap_refuses_sides_scored_on_different_sequences() -> None:
     pytest.importorskip("trackeval")
     ab, abc = _clip("a") + _clip("b"), _clip("a") + _clip("b") + _clip("c")

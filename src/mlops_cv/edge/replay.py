@@ -5,15 +5,15 @@ from __future__ import annotations
 import itertools
 import logging
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 
-import cv2
 import numpy as np
 from pydantic import BaseModel
 
 from mlops_cv.config import get_settings
 from mlops_cv.data.subset import frame_name
-from mlops_cv.data.visdrone_vid import FPS, split_sequences
+from mlops_cv.data.visdrone_vid import FPS, Image, split_sequences
 from mlops_cv.startup import exits_on_startup_error
 
 logger = logging.getLogger(__name__)
@@ -49,8 +49,22 @@ def to_replay_frame(
     return np.asarray(boxes, np.float64) * [sx, sy, sx, sy]
 
 
+def in_replay_frame(image: Image, frame_size: tuple[int, int]) -> Image:
+    """``image``'s ground truth and ignored regions resized into the replay frame, as shown."""
+    source = (image.width, image.height)
+    return replace(
+        image,
+        boxes=to_replay_frame(image.boxes, source, frame_size),
+        ignored=to_replay_frame(image.ignored, source, frame_size),
+        width=frame_size[0],
+        height=frame_size[1],
+    )
+
+
 def convert(seq_dir: Path, replay_dir: Path, size: tuple[int, int]) -> ReplayFile:
     """One sequence's JPEGs -> ``<sequence>.yuv`` at ``size`` (width, height) + its record."""
+    import cv2
+
     files = sorted(seq_dir.glob("*.jpg"))
     source_shapes = set()
 

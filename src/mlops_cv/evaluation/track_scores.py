@@ -25,6 +25,14 @@ from mlops_cv.tracking.metric_keys import metric_key
 TRACK = "track"
 # TrackEval metric -> the fields reported; HOTA's are means over its localisation thresholds.
 FIELDS = {"HOTA": ("HOTA", "DetA", "AssA"), "Identity": ("IDF1",), "CLEAR": ("IDSW",)}
+READINGS = tuple(field for fields in FIELDS.values() for field in fields)
+
+
+def reading_key(prefix: str, field: str, class_name: str | None = None) -> str:
+    """One reading's key, ``<prefix>[/<class>]/<field>``, for a field of ``READINGS``."""
+    if field not in READINGS:
+        raise ValueError(f"{field} is not a tracking reading: {', '.join(READINGS)}")
+    return metric_key(prefix if class_name is None else metric_key(prefix, class_name), field)
 
 
 def mot_files(
@@ -89,9 +97,9 @@ def _metrics() -> dict[str, Any]:
     }
 
 
-def summary(res: dict[str, Any], prefix: str) -> dict[str, float]:
+def summary(res: dict[str, Any], prefix: str, class_name: str | None = None) -> dict[str, float]:
     return {
-        metric_key(prefix, field): float(np.mean(res[metric][field]))
+        reading_key(prefix, field, class_name): float(np.mean(res[metric][field]))
         for metric, fields in FIELDS.items()
         for field in fields
     }
@@ -133,7 +141,7 @@ def combine(
     }
     out = summary(combined, prefix)
     for name, res in per_class.items():
-        out |= summary(res, metric_key(prefix, name))
+        out |= summary(res, prefix, name)
     return out
 
 

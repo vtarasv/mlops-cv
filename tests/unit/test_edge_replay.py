@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import cv2
 import numpy as np
 import pytest
 
 from mlops_cv.config import Settings
 from mlops_cv.config.settings import DataSettings, EdgeSettings
-from mlops_cv.data.visdrone_vid import sequences_dir
+from mlops_cv.data.visdrone_vid import Image, sequences_dir
 from mlops_cv.edge import replay
 
 SEQ = "uav0000009_03358_v"
@@ -104,3 +106,27 @@ def test_ground_truth_maps_into_the_replay_frame_by_the_resize() -> None:
     boxes = np.array([[68.0, 38.2, 136.0, 76.4], [0.0, 0.0, 680.0, 382.0]])
     got = replay.to_replay_frame(boxes, (680, 382), (1280, 720))
     np.testing.assert_allclose(got, [[128, 72, 256, 144], [0, 0, 1280, 720]])
+
+
+IMAGE = Image(
+    "s_0.jpg",
+    Path("s_0.jpg"),
+    100,
+    100,
+    np.array([[0, 0, 10, 10], [50, 50, 10, 10]], float),
+    np.array([1, 4]),
+    np.array([1, 2]),
+    np.zeros((0, 4)),
+    "s",
+    1,
+)
+
+
+def test_ground_truth_is_resized_into_the_replay_frame() -> None:
+    from dataclasses import replace
+
+    image = replace(IMAGE, ignored=np.array([[10, 20, 30, 40]]))
+    out = replay.in_replay_frame(image, (200, 50))
+    assert (out.width, out.height) == (200, 50)
+    np.testing.assert_allclose(out.boxes, [[0, 0, 20, 5], [100, 25, 20, 5]])
+    np.testing.assert_allclose(out.ignored, [[20, 10, 60, 20]])

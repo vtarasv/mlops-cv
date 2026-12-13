@@ -34,6 +34,7 @@ from mlops_cv.startup import StartupError, exits_on_startup_error
 from mlops_cv.tracking import champion, client, edge_record
 from mlops_cv.tracking.metric_keys import (
     FRAME_TO_TRACKS_RATE,
+    FRAME_TO_TRACKS_STAGES,
     TRACKING_STAGES,
     metric_key,
     stage_latency_key,
@@ -192,7 +193,7 @@ def tracking_metrics(
         for stage in TRACKING_STAGES
         for p in STAGE_PERCENTILES
     }
-    timed_s = sum(sum(ms[stage]) for stage in TRACKING_STAGES[1:]) / 1000
+    timed_s = sum(sum(ms[stage]) for stage in FRAME_TO_TRACKS_STAGES) / 1000
     rate_key = metric_key(variant_device_tracking_prefix(variant, label), FRAME_TO_TRACKS_RATE)
     rate = len(ms["decode"]) / timed_s
     return out | {rate_key: rate}, rate

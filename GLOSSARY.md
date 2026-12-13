@@ -450,6 +450,16 @@ with a record of the frame rate and the resize from the source frames. Read by t
 source.
 _Avoid_: clip (that is a demo clip), recording
 
+**Tracks dump**:
+Every frame of the test sequences, tracked on the device as fast as it can, with each frame's
+tracks, logged on the model version's record run for the desktop to score.
+_Avoid_: tracks file, tracking output
+
+**Shown record**:
+One line per frame the operator was shown: when it arrived, which processed frame's tracks were
+drawn on it, those tracks, and the degradation level. Scored as the operator saw it.
+_Avoid_: per-frame log, overlay dump
+
 **Video path**:
 The part of the edge pipeline that turns each frame from the frame source into the video the
 operator watches. It never waits for the tracking path.

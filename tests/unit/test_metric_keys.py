@@ -195,10 +195,16 @@ def test_variant_headline_metrics_are_namespaced() -> None:
 
 def test_tracking_keys_sit_under_the_variants_device_label() -> None:
     from mlops_cv.tracking.metric_keys import (
+        DETECTOR_RATE,
         FRAME_TO_TRACKS_RATE,
+        FRAME_TO_TRACKS_STAGES,
         TRACKING_STAGES,
+        arrival_gap_key,
+        level_time_key,
+        shown_tracking_prefix,
         stage_latency_key,
         time_to_track_key,
+        time_to_track_matched_key,
         variant_device_tracking_prefix,
     )
 
@@ -210,7 +216,21 @@ def test_tracking_keys_sit_under_the_variants_device_label() -> None:
     assert time_to_track_key(prefix, "p95") == (
         "optimize/ncnn-fp16-640/device/pi5/tracking/time_to_track/p95_s"
     )
+    assert time_to_track_matched_key(prefix) == (
+        "optimize/ncnn-fp16-640/device/pi5/tracking/time_to_track/matched_share"
+    )
+    seen = shown_tracking_prefix("pi5", "replay-ladder-on")
+    assert seen == "optimize/device/pi5/shown/replay-ladder-on"
+    assert (
+        metric_key(seen, DETECTOR_RATE)
+        == "optimize/device/pi5/shown/replay-ladder-on/detector_per_s"
+    )
+    assert arrival_gap_key(seen, "p95") == (
+        "optimize/device/pi5/shown/replay-ladder-on/arrival_gap/p95_s"
+    )
+    assert level_time_key(seen, 2) == "optimize/device/pi5/shown/replay-ladder-on/level/L2_s"
     assert TRACKING_STAGES == ("decode", "preprocess", "inference", "nms", "tracker")
+    assert FRAME_TO_TRACKS_STAGES == ("preprocess", "inference", "nms", "tracker")
     assert stage_latency_key("ncnn-fp16-640", "pi5", "tracker", "p50") == (
         "optimize/ncnn-fp16-640/device/pi5/latency/tracker/p50_ms"
     )

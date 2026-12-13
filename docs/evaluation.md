@@ -180,6 +180,8 @@ track on one is a false positive. Ground truth fed back as tracks scores 1.0.
   visible frame to the first frame a track of its class covers it at IoU ≥ 0.5; NaN for an object
   no track ever covers.
 
+The edge gate scores the device's tracks with these ([edge.md](edge.md)).
+
 `trackeval==1.3.0` (`training` group) is built from a fork: TrackEval's own repository has no
 release and fails on numpy ≥ 1.24.
 

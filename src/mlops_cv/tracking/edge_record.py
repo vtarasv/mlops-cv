@@ -103,6 +103,11 @@ class ShownFrame(BaseModel):
     level: int = Field(ge=0, le=3)  # the degradation level, L0 normal to L3 camera lost
 
 
+def shown_line(frame: ShownFrame) -> str:
+    """One frame's line of the per-shown-frame record, as ``read_shown`` reads it back."""
+    return frame.model_dump_json() + "\n"
+
+
 def read_shown(text: str) -> list[ShownFrame]:
     """A per-shown-frame record read back, one ``ShownFrame`` per line, in showing order."""
     return [ShownFrame.model_validate_json(line) for line in text.splitlines() if line]

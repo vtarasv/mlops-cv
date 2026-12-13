@@ -3,26 +3,27 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import logging
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
+from pydantic import BaseModel
 
 from mlops_cv.data.convert_visdrone_vid import YOLO_NAMES
-from mlops_cv.startup import StartupError
 
 logger = logging.getLogger(__name__)
 
-COLORS = ((0, 220, 0), (0, 165, 255), (255, 0, 255))  # BGR, by merged class
+COLORS = ((0, 220, 0), (0, 165, 255), (255, 0, 255))
 PAGE = Path(__file__).with_name("track_view.html")
 RETRY_S = 1.0  # between encoder starts: one that can't connect exits at once
+STATUS_S = 1.0  # the status line's period; the browser calls the link lost after 2 s without one
 
 
 def overlay(i420: np.ndarray, rows: np.ndarray) -> np.ndarray:
@@ -59,19 +60,18 @@ class Encoder:
         self.proc: subprocess.Popen[bytes] | None = None
         self.retry_at = 0.0
 
-    def write(self, i420: np.ndarray) -> None:
-        """One frame into the encoder, blocking while it is behind; dropped while it is down."""
+    def write(self, i420: np.ndarray) -> bool:
+        """One frame into the encoder, blocking while it is behind; False: dropped, it is down."""
         if self.proc is None:
             # MediaMTX drops the socket for ~5 s of every 15 s while nothing writes to it.
             if time.monotonic() < self.retry_at or not self.socket.exists():
-                return
+                return False
             self.retry_at = time.monotonic() + RETRY_S
             try:
                 self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE)
-            except FileNotFoundError:
-                raise StartupError(
-                    f"{self.command[0]} not found — flash the edge image (yocto/README.md)"
-                ) from None
+            except OSError as exc:
+                logger.error(f"{self.command[0]} didn't start ({exc}), retrying")
+                return False
         assert self.proc.stdin is not None
         try:
             self.proc.stdin.write(i420.data)
@@ -79,6 +79,8 @@ class Encoder:
         except BrokenPipeError:
             logger.warning(f"{self.command[0]} exited ({self.proc.wait()}), restarting")
             self.close()
+            return False
+        return True
 
     def close(self) -> None:
         if self.proc is None:
@@ -89,12 +91,27 @@ class Encoder:
         self.proc = None
 
 
+class Status(BaseModel):
+    """The operator page's status line; the browser adds the link state."""
+
+    level: int
+    line: str | None
+    fps: float  # frames into the encoder
+    detector_hz: float
+    infer_ms: int | None
+    frame_age_ms: int | None  # of the frame whose tracks are drawn
+    temp_c: float | None
+    counts: dict[str, int]
+    total: int
+
+
 class Page:
     """The operator page and its SSE status line, served from daemon threads."""
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, status: Callable[[], Status]) -> None:
         self.status, self.version = b"", 0
         self.changed = threading.Condition()
+        self.closed = threading.Event()
         html, page = PAGE.read_bytes(), self
 
         class Handler(BaseHTTPRequestHandler):
@@ -120,12 +137,19 @@ class Page:
         self.server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
         self.port = self.server.server_address[1]
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self._beat, args=(status,), daemon=True).start()
 
-    def publish(self, status: dict[str, Any]) -> None:
-        with self.changed:
-            self.status = json.dumps(status).encode()
-            self.version += 1
-            self.changed.notify_all()
+    def _beat(self, status: Callable[[], Status]) -> None:
+        """A status every period, frames or not: a stalled video still shows a live link."""
+        while not self.closed.wait(STATUS_S):
+            try:
+                body = status().model_dump_json().encode()
+            except Exception:
+                logger.exception("status line failed")
+                continue
+            with self.changed:
+                self.status, self.version = body, self.version + 1
+                self.changed.notify_all()
 
     def stream(self, out: Any) -> None:
         """Each status from the newest on, until the client goes away."""
@@ -142,5 +166,6 @@ class Page:
             pass
 
     def close(self) -> None:
+        self.closed.set()
         self.server.shutdown()
         self.server.server_close()

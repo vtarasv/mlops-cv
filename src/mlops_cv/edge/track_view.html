@@ -24,7 +24,7 @@ video{flex:1;min-height:0;width:100%;background:#000;object-fit:contain}
   <span>inference <b id="infer_ms">-</b> ms</span>
   <span>frame age <b id="frame_age_ms">-</b> ms</span>
   <span><b id="temp_c">-</b> °C</span>
-  <span>objects <b id="counts">-</b></span>
+  <span>objects <b id="total">-</b> <span id="counts"></span></span>
 </div>
 <script>
 // MediaMTX serves the video over WHEP on its own port; this page's server only sends the status.
@@ -36,8 +36,8 @@ let receiver = null, beat = 0, lowSince = null, last = null;
 function show(s) {
   $('level').textContent = LEVELS[s.level];
   $('level').className = s.level ? 'bad' : '';
-  $('counts').textContent = `${s.total} ` + Object.entries(s.counts).map(([k, n]) => `${k} ${n}`).join(' · ');
-  for (const k of ['line', 'fps', 'detector_hz', 'infer_ms', 'frame_age_ms', 'temp_c']) $(k).textContent = s[k] ?? '-';
+  $('counts').textContent = Object.entries(s.counts).map(([k, n]) => `${k} ${n}`).join(' · ');
+  for (const k of ['line', 'fps', 'detector_hz', 'infer_ms', 'frame_age_ms', 'temp_c', 'total']) $(k).textContent = s[k] ?? '-';
 }
 
 const events = new EventSource('/events');  // reconnects by itself

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import itertools
 import sys
 import urllib.request
 from pathlib import Path
@@ -73,10 +73,10 @@ def sink(out: Path, frames: int | None = None) -> list[str]:
 def test_the_encoder_waits_for_the_socket_and_drops_frames_meanwhile(tmp_path) -> None:
     socket, out = tmp_path / "view.sock", tmp_path / "out"
     encoder = video.Encoder(sink(out), socket)
-    encoder.write(np.full(3, 1, np.uint8))
+    assert encoder.write(np.full(3, 1, np.uint8)) is False
     assert encoder.proc is None and not out.exists()
     socket.touch()
-    encoder.write(np.full(3, 2, np.uint8))
+    assert encoder.write(np.full(3, 2, np.uint8)) is True
     encoder.close()
     assert out.read_bytes() == bytes([2, 2, 2])
 
@@ -102,9 +102,24 @@ def test_a_dead_encoder_is_restarted_on_a_later_frame(tmp_path, monkeypatch) -> 
     assert out.read_bytes() == bytes([1, 1, 1, 4, 4, 4])
 
 
+STATUS = video.Status(
+    level=0,
+    line="yolo26n@640",
+    fps=30.0,
+    detector_hz=11.3,
+    infer_ms=68,
+    frame_age_ms=120,
+    temp_c=61.5,
+    counts={"vehicle": 2},
+    total=2,
+)
+
+
 @pytest.fixture
-def page():
-    page = video.Page(0)
+def page(monkeypatch):
+    monkeypatch.setattr(video, "STATUS_S", 0.05)
+    statuses = iter(STATUS.model_copy(update={"fps": float(i)}) for i in itertools.count())
+    page = video.Page(0, lambda: next(statuses))
     yield page
     page.close()
 
@@ -116,14 +131,31 @@ def test_the_page_is_the_whep_player_and_status_line(page) -> None:
     assert "EventSource('/events')" in html and "getStats" in html
 
 
-def test_the_page_streams_each_published_status_as_an_event(page) -> None:
-    page.publish({"fps": 30.0, "level": 0})
+def test_every_status_field_has_its_place_on_the_page() -> None:
+    html = video.PAGE.read_text()
+    assert [f for f in video.Status.model_fields if f'id="{f}"' not in html] == []
+
+
+def test_the_page_streams_a_status_every_period_without_frames(page) -> None:
+    """The heartbeat: a stalled frame loop must not read as a lost link."""
     with urllib.request.urlopen(f"http://127.0.0.1:{page.port}/events", timeout=5) as r:
         assert r.headers["Content-Type"] == "text/event-stream"
-        assert json.loads(r.readline().removeprefix(b"data: ")) == {"fps": 30.0, "level": 0}
+        first = video.Status.model_validate_json(r.readline().removeprefix(b"data: "))
         assert r.readline() == b"\n"
-        page.publish({"fps": 29.0, "level": 2})
-        assert json.loads(r.readline().removeprefix(b"data: ")) == {"fps": 29.0, "level": 2}
+        second = video.Status.model_validate_json(r.readline().removeprefix(b"data: "))
+    assert first.model_copy(update={"fps": 30.0}) == STATUS
+    assert second.fps > first.fps
+
+
+def test_a_failing_status_skips_a_beat_not_the_heartbeat(monkeypatch) -> None:
+    monkeypatch.setattr(video, "STATUS_S", 0.05)
+    calls = itertools.count()
+    page = video.Page(0, lambda: STATUS if next(calls) else 1 / 0)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{page.port}/events", timeout=5) as r:
+            assert video.Status.model_validate_json(r.readline().removeprefix(b"data: ")) == STATUS
+    finally:
+        page.close()
 
 
 def test_a_failing_encoder_is_retried_at_most_once_a_second(tmp_path, monkeypatch) -> None:
@@ -141,3 +173,13 @@ def test_a_failing_encoder_is_retried_at_most_once_a_second(tmp_path, monkeypatc
     clock[0] += video.RETRY_S
     encoder.write(big)
     assert starts.read_text() == "xx"
+
+
+def test_an_encoder_that_cannot_start_is_logged_and_retried(tmp_path, caplog) -> None:
+    """A missing binary mid-run is no startup error: main checks it before the first frame."""
+    socket = tmp_path / "view.sock"
+    socket.touch()
+    encoder = video.Encoder([str(tmp_path / "no-ffmpeg")], socket)
+    with caplog.at_level("ERROR"):
+        assert encoder.write(np.zeros(3, np.uint8)) is False
+    assert "no-ffmpeg" in caplog.text and encoder.proc is None

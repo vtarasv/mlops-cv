@@ -164,7 +164,7 @@ class ThermalLog:
         due = time.monotonic()
         while True:
             try:
-                temp_c = int(edge_bench.TEMP.read_text()) / 1000
+                temp_c = edge_bench.temperature()
                 mhz = int(edge_bench.ARM_CLOCK.read_text()) / 1000
                 mono = time.monotonic()
                 self.samples.append((mono, temp_c))

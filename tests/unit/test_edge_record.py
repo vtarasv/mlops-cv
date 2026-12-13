@@ -91,8 +91,8 @@ def test_shown_frame_record_is_pinned_and_round_trips() -> None:
         line="yolo26n@320",
         level=1,
     )
-    assert line.model_dump_json() == GOLDEN_SHOWN
-    assert edge_record.ShownFrame.model_validate_json(GOLDEN_SHOWN) == line
+    assert edge_record.shown_line(line) == GOLDEN_SHOWN + "\n"
+    assert edge_record.read_shown(edge_record.shown_line(line) * 2) == [line, line]
 
 
 def test_a_shown_record_reads_back_as_the_tracks_drawn_per_shown_frame() -> None:

@@ -163,8 +163,8 @@ class EdgeSettings(BaseModel):
     video_cores: tuple[int, ...] = (0,)  # the video process; OpenCV gets one thread per core
     tracking_cores: tuple[int, ...] = (1, 2, 3)  # the tracking process: ncnn and OpenCV threads
     video_socket: Path = Path("/run/mediamtx/view.sock")  # MediaMTX's path `view` reads it
-    page_port: int = 8090  # the operator page
-    shown_record: Path | None = None  # where to write the per-shown-frame record; None: nowhere
+    page_port: int = 8090
+    shown_record: Path | None = None  # set per run only: an existing file stops the start
 
     @model_validator(mode="after")
     def _two_lines(self) -> EdgeSettings:

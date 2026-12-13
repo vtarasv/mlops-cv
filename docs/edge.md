@@ -55,7 +55,7 @@ cd <subset-dir> && rsync -a --relative images/test <pi>:<dir>/subset/   # the de
 cd <raw-dir> && rsync -a --relative VisDrone2019-VID-test-dev/sequences <pi>:<dir>/raw/   # DATA__RAW_DIR
 ```
 
-On the edge image, `mlops-cv-edge.service` starts the live tracking application from `/data/mlops-cv` once
+On the edge image, `mlops-cv-edge.service` starts `edge.track_view` from `/data/mlops-cv` once
 the code is there; stop it before a measurement
 ([yocto/README.md](../yocto/README.md#data-and-the-edge-service)).
 
@@ -214,17 +214,28 @@ user each.
 
 `http://<pi-host>:8090/` (`EDGE__PAGE_PORT`): the video, played from MediaMTX over WHEP with its
 `reader.js`, and a status line the video process sends once a second over server-sent events:
-degradation level, model line, video frames/s, detector rate, inference ms, frame age (how old the
+degradation level, model line, frames/s into the encoder, detector rate, inference ms, frame age (how old the
 frame behind the drawn boxes is), SoC temperature and objects per class. The browser adds the link
 state: "link degraded" below 15 decoded frames/s for 2 s, "connection lost" after 2 s without a
 status. Both the video and the status reconnect by themselves.
 
-**Shown record.** With `EDGE__SHOWN_RECORD=/data/shown/<name>.jsonl`, the video process writes one
-`ShownFrame` line per frame it encodes: the frame, its arrival, the processed frame whose tracks it
-drew and that frame's arrival (one monotonic clock), the tracks, the model line and the
-degradation level. On replay, frames are named by their file names, so the gate scores what the
-operator saw once the file is on the served version's record run as
-`edge/<label>/shown/<name>.jsonl`.
+**Shown record.** Set `EDGE__SHOWN_RECORD` on the run's command line, never in `.env` (the
+service would then write it on every start):
+
+```bash
+EDGE__SHOWN_RECORD=/data/shown/<name>.jsonl python3 -m mlops_cv.edge.track_view --replay uav0000009_03358_v
+```
+
+The video process writes one `ShownFrame` line per frame it hands to the encoder: the frame, its
+arrival, the processed frame whose tracks it drew and that frame's arrival (one monotonic clock),
+the tracks, the model line and the degradation level. It refuses to start if the file exists. On
+replay, frames are named by their file names, so the gate scores what the operator saw once the
+file is on the served version's record run (the run `edge.bench` logs to). H12's live-run script
+logs it; by hand, on the desktop:
+
+```bash
+uv run mlflow artifacts log-artifact --run-id <record-run> --local-file <name>.jsonl --artifact-path edge/pi5/shown
+```
 
 ## Troubleshooting
 

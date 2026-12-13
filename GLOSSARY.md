@@ -457,7 +457,8 @@ _Avoid_: tracks file, tracking output
 
 **Shown record**:
 One line per frame the operator was shown: when it arrived, which processed frame's tracks were
-drawn on it, those tracks, and the degradation level. Scored as the operator saw it.
+drawn on it, those tracks, the model line that made them, and the degradation level. Scored as
+the operator saw it.
 _Avoid_: per-frame log, overlay dump
 
 **Video path**:

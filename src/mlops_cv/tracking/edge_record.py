@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from mlops_cv.tracking.metric_keys import OPTIMIZE_PREFIX
 
@@ -58,7 +58,7 @@ class ShownFrame(BaseModel):
     drawn: str | None = None  # the processed frame whose tracks were drawn; None: no boxes
     drawn_arrival_s: float | None = None
     tracks: list[list[float]] = []  # the drawn x1 y1 x2 y2 conf cls track_id rows
-    level: int  # the degradation level, 0 (normal) to 3
+    level: int = Field(ge=0, le=3)  # the degradation level, L0 normal to L3 camera lost
 
 
 def package_tag(label: str, package: str) -> str:

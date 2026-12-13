@@ -90,6 +90,40 @@ def test_ground_truth_fed_back_as_tracks_scores_perfectly() -> None:
     assert perfect["track/two-three-wheeler/HOTA"] == 0  # absent here, so det-averaging matters
 
 
+def test_scores_land_under_the_tracking_keys() -> None:
+    """Golden: H06 records them under the variant's device label, found again by these keys."""
+    pytest.importorskip("trackeval")
+    from mlops_cv.tracking.metric_keys import variant_device_tracking_prefix
+
+    images = _clip("a")
+    prefix = variant_device_tracking_prefix("ncnn-fp16-640", "pi5")
+    keys = track_scores.readings(images, _tracks_from_gt(images), prefix=prefix).keys()
+    assert {
+        "optimize/ncnn-fp16-640/device/pi5/tracking/HOTA",
+        "optimize/ncnn-fp16-640/device/pi5/tracking/IDSW",
+        "optimize/ncnn-fp16-640/device/pi5/tracking/person/IDF1",
+        "optimize/ncnn-fp16-640/device/pi5/tracking/two-three-wheeler/AssA",
+    } <= keys
+
+
+def test_bootstrap_refuses_sides_scored_on_different_sequences() -> None:
+    pytest.importorskip("trackeval")
+    ab, abc = _clip("a") + _clip("b"), _clip("a") + _clip("b") + _clip("c")
+    with pytest.raises(ValueError, match="different sequences"):
+        track_scores.paired_bootstrap(
+            track_scores.class_sequences(ab, _tracks_from_gt(ab)),
+            track_scores.class_sequences(abc, _tracks_from_gt(abc)),
+        )
+
+
+def test_one_track_matches_one_object() -> None:
+    """Two people under one track: only the better-covered one is tracked in that frame."""
+    images = [_image("a1", [PERSON, PERSON], [[0, 0, 10, 10], [1, 0, 10, 10]], [1, 2], "a")]
+    one = [np.array([[1, 0, 11, 10, 0.9, 0, 5]])]
+    seconds = track_scores.time_to_track(images, one, fps=30)
+    assert seconds[1] == 0 and np.isnan(seconds[0])
+
+
 def test_id_switches_lower_hota_but_not_detection() -> None:
     pytest.importorskip("trackeval")
     images = _clip("a")

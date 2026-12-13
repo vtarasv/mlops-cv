@@ -1,8 +1,4 @@
-"""Raw VisDrone-VID sequences at full rate, with track ids, and the toolkit's ignored-region rule.
-
-Ingestion drops the ignored regions and the track ids, so both are read back from the raw
-annotations.
-"""
+"""Raw VisDrone-VID at full rate with track ids and ignored regions, which ingestion drops."""
 
 from __future__ import annotations
 

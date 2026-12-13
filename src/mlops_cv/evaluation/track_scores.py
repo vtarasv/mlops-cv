@@ -20,6 +20,7 @@ import numpy as np
 
 from mlops_cv.data import visdrone_vid
 from mlops_cv.data.convert_visdrone_vid import YOLO_NAMES
+from mlops_cv.tracking.metric_keys import metric_key
 
 TRACK = "track"
 # TrackEval metric -> the fields reported; HOTA's are means over its localisation thresholds.
@@ -39,6 +40,8 @@ def mot_files(
     pairs = zip(images, tracked, strict=True)
     for seq, frames in groupby(pairs, key=lambda pair: pair[0].sequence):
         frames = list(frames)
+        if seq in seq_info:
+            raise ValueError(f"sequence {seq}'s frames are not contiguous")
         seq_info[seq] = len(frames)
         for t, (im, rows) in enumerate(frames, start=1):
             gt = zip(visdrone_vid.merged(im.categories), im.track_ids, im.boxes, strict=True)
@@ -88,7 +91,7 @@ def _metrics() -> dict[str, Any]:
 
 def summary(res: dict[str, Any], prefix: str) -> dict[str, float]:
     return {
-        f"{prefix}/{field}": float(np.mean(res[metric][field]))
+        metric_key(prefix, field): float(np.mean(res[metric][field]))
         for metric, fields in FIELDS.items()
         for field in fields
     }
@@ -130,7 +133,7 @@ def combine(
     }
     out = summary(combined, prefix)
     for name, res in per_class.items():
-        out |= summary(res, f"{prefix}/{name}")
+        out |= summary(res, metric_key(prefix, name))
     return out
 
 
@@ -149,9 +152,11 @@ def paired_bootstrap(
     resamples: int = 1000,
     seed: int = 0,
 ) -> dict[str, tuple[float, float, float]]:
-    """``{field: (Δ, 2.5 %, 97.5 %)}`` of candidate − baseline, sequences resampled in pairs."""
+    """``{field: (Δ, 2.5 %, 97.5 %)}`` of candidate − baseline on TrackEval's 0-1 scale."""
     sequences = sorted(next(iter(baseline.values())))
-    keys = [f"{TRACK}/{field}" for field in fields]
+    if sequences != sorted(next(iter(candidate.values()))):
+        raise ValueError("baseline and candidate were scored on different sequences")
+    keys = [metric_key(TRACK, field) for field in fields]
 
     def deltas(draw: list[str]) -> list[float]:
         cand, base = combine(candidate, draw), combine(baseline, draw)
@@ -172,24 +177,32 @@ def _iou(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     rb = np.minimum(a[:, None, 2:], b[None, :, 2:])
     inter = np.prod(np.clip(rb - lt, 0, None), axis=2)
     area_a, area_b = (np.prod(x[:, 2:] - x[:, :2], axis=1) for x in (a, b))
-    return inter / (area_a[:, None] + area_b[None, :] - inter)
+    union = area_a[:, None] + area_b[None, :] - inter
+    return np.divide(inter, union, out=np.zeros_like(inter), where=union > 0)
 
 
 def time_to_track(
     images: list[visdrone_vid.Image], tracked: list[np.ndarray], fps: float, iou: float = 0.5
 ) -> np.ndarray:
-    """Seconds from each ground-truth object's first visible frame to the first frame a track of
-    its class covers it at ``iou``; NaN for an object no track ever covers."""
+    """Per ground-truth object, seconds until a drawn track first matches it; NaN for never.
+
+    ``tracked`` holds the rows drawn (the tracker's confirmed tracks). Matching is one-to-one per
+    frame, same merged class, best IoU first, at ``iou`` or more.
+    """
     first: dict[tuple[str, int, int], int] = {}
     hit: dict[tuple[str, int, int], int] = {}
     for im, rows in zip(images, tracked, strict=True):
-        gt = np.column_stack([im.boxes[:, :2], im.boxes[:, :2] + im.boxes[:, 2:]])
-        overlap = _iou(gt, rows[:, :4]) if len(gt) and len(rows) else np.zeros((len(gt), 0))
-        for j, (c, tid) in enumerate(
-            zip(visdrone_vid.merged(im.categories), im.track_ids, strict=True)
-        ):
-            key = (im.sequence, int(tid), int(c))
+        classes = visdrone_vid.merged(im.categories)
+        keys = [(im.sequence, int(t), int(c)) for t, c in zip(im.track_ids, classes, strict=True)]
+        for key in keys:
             first.setdefault(key, im.frame)
-            if key not in hit and ((rows[:, 5] == c) & (overlap[j] >= iou)).any():
-                hit[key] = im.frame
+        gt = np.column_stack([im.boxes[:, :2], im.boxes[:, :2] + im.boxes[:, 2:]])
+        overlap = _iou(gt, rows[:, :4]) * (classes[:, None] == rows[None, :, 5])
+        pairs = np.argwhere(overlap >= iou)
+        taken_gt, taken_track = set(), set()
+        for g, t in pairs[np.argsort(-overlap[tuple(pairs.T)], kind="stable")]:
+            if g not in taken_gt and t not in taken_track:
+                taken_gt.add(g)
+                taken_track.add(t)
+                hit.setdefault(keys[g], im.frame)
     return np.array([(hit[k] - f) / fps if k in hit else np.nan for k, f in first.items()])

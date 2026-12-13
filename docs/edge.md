@@ -147,6 +147,14 @@ device's ncnn/numpy/OpenCV versions as `optimize.<label>.*` tags. The gate adds
 `optimize/<variant>/device/<label>/{precision,recall,mAP50,mAP50-95,delta_mAP50-95_pt}`. Δ is
 against the desktop's NCNN reading, not the training run's `test/*`.
 
+Tracking adds to the same record run, all built in `tracking/edge_record.py` and
+`tracking/metric_keys.py`: a tracks dump `edge/<label>/<variant>/tracks.json` (rows
+`[x1, y1, x2, y2, conf, cls, track_id]` per frame file name), the per-shown-frame record
+`edge/<label>/shown/<name>.jsonl` (one `ShownFrame` per frame the operator saw: its arrival stamp,
+the frame whose tracks it drew and that frame's stamp, the tracks, the degradation level),
+tracking scores and the frame-to-tracks rate under `optimize/<variant>/device/<label>/tracking/*`,
+and per-stage timings under `.../latency/<stage>/*`.
+
 The device is never on the promotion path: the CT pipeline publishes the edge ladder and promotes
 on the served tag alone. The bench and the gate run out of band, adding readings to the same
 record run.

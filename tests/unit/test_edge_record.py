@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 
 import numpy as np
+import pytest
+from pydantic import ValidationError
 
 from mlops_cv.tracking import edge_record
 
@@ -93,3 +95,8 @@ def test_a_frame_shown_without_boxes_names_no_drawn_frame() -> None:
     """Before the first tracks, or while tracking is down: the video still shows the frame."""
     blank = edge_record.ShownFrame(frame="12", arrival_s=1.0, level=2)
     assert (blank.drawn, blank.drawn_arrival_s, blank.tracks) == (None, None, [])
+
+
+def test_a_level_off_the_ladder_is_refused() -> None:
+    with pytest.raises(ValidationError):
+        edge_record.ShownFrame(frame="12", arrival_s=1.0, level=4)

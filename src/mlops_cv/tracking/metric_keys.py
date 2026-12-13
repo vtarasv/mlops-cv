@@ -80,11 +80,15 @@ def variant_device_tracking_prefix(variant: str, device_label: str) -> str:
     return metric_key(variant_device_prefix(variant, device_label), "tracking")
 
 
-# Under the tracking prefix: frames turned into tracks per second, and time-to-track statistics.
+# Under the tracking prefix, beside the scorer's HOTA / IDF1 keys: frames turned into tracks/s.
 FRAME_TO_TRACKS_RATE = "frame_to_tracks_per_s"
-TIME_TO_TRACK = "time_to_track"
-# The timed stages from a decoded frame to its tracks.
-TRACKING_STAGES = ("preprocess", "inference", "nms", "tracker")
+# The timed stages; decode stays outside the frame-to-tracks rate (a camera sends raw frames).
+TRACKING_STAGES = ("decode", "preprocess", "inference", "nms", "tracker")
+
+
+def time_to_track_key(tracking_prefix: str, stat: str) -> str:
+    """One time-to-track statistic: ``<tracking prefix>/time_to_track/<stat>_s``."""
+    return metric_key(metric_key(tracking_prefix, "time_to_track"), f"{stat}_s")
 
 
 def stage_latency_key(variant: str, device_label: str, stage: str, stat: str) -> str:

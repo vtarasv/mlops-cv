@@ -97,9 +97,13 @@ class ShownFrame(BaseModel):
     level: int = Field(ge=0, le=3)  # the degradation level, L0 normal to L3 camera lost
 
 
-def shown_tracks(text: str) -> dict[str, np.ndarray]:
-    """A per-shown-frame record read back: ``{shown frame: (n, 7) drawn rows}``."""
-    frames = (ShownFrame.model_validate_json(line) for line in text.splitlines() if line)
+def read_shown(text: str) -> list[ShownFrame]:
+    """A per-shown-frame record read back, one ``ShownFrame`` per line, in showing order."""
+    return [ShownFrame.model_validate_json(line) for line in text.splitlines() if line]
+
+
+def shown_tracks(frames: list[ShownFrame]) -> dict[str, np.ndarray]:
+    """``{shown frame: (n, 7) drawn rows}``; a frame shown twice keeps its last showing."""
     return {f.frame: np.asarray(f.tracks, np.float64).reshape(-1, 7) for f in frames}
 
 

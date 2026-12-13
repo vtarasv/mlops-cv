@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,23 +12,28 @@ import pytest
 from mlops_cv.config import Settings
 from mlops_cv.config.settings import DataSettings
 from mlops_cv.data import visdrone_vid
+from mlops_cv.evaluation.track_scores import reading_key
 from mlops_cv.optimize import edge_gate
 from mlops_cv.optimize.edge_gate import (
     accuracy_gate,
     build_parser,
     device_report,
-    in_replay_frame,
+    on_screen,
+    shown_readings,
     tracking_readings,
     tracking_report,
 )
 from mlops_cv.tracking import edge_record
 from mlops_cv.tracking.metric_keys import (
+    DETECTOR_RATE,
     FRAME_TO_TRACKS_RATE,
     PRIMARY,
-    TIME_TO_TRACK_MATCHED,
+    arrival_gap_key,
+    level_time_key,
     metric_key,
     shown_tracking_prefix,
     time_to_track_key,
+    time_to_track_matched_key,
     variant_device_latency_prefix,
     variant_device_prefix,
     variant_device_tracking_prefix,
@@ -220,38 +226,64 @@ def test_tracks_on_the_ground_truth_score_perfectly_and_time_to_track_adds_the_l
     pytest.importorskip("trackeval")
     images = _clip()
     out = tracking_readings(images, _drawn(images), "p", latency_s=0.07)
-    for key in ("HOTA", "IDF1", "AssA", "DetA", "person/HOTA", "vehicle/IDF1"):
-        assert out[f"p/{key}"] == pytest.approx(1.0), key
-    assert out["p/IDSW"] == 0
+    for field in ("HOTA", "IDF1", "AssA", "DetA"):
+        assert out[reading_key("p", field)] == pytest.approx(1.0), field
+    assert out[reading_key("p", "IDF1", "vehicle")] == pytest.approx(1.0)
+    assert out[reading_key("p", "IDSW")] == 0
     assert out[time_to_track_key("p", "p95")] == pytest.approx(0.07)
     late = tracking_readings(images, _drawn(images, from_frame=2), "p", latency_s=0.07)
-    assert late["p/HOTA"] < 1
+    assert late[reading_key("p", "HOTA")] < 1
     assert late[time_to_track_key("p", "p50")] == pytest.approx(2 / 30 + 0.07)
-    assert late[metric_key("p", TIME_TO_TRACK_MATCHED)] == 1.0
+    assert late[time_to_track_matched_key("p")] == 1.0
+    never = tracking_readings(images, _drawn(images, from_frame=4), "p")
+    assert never[time_to_track_matched_key("p")] == 0.0
+    assert time_to_track_key("p", "p50") not in never
 
 
-def test_ground_truth_is_resized_into_the_replay_frame() -> None:
-    from dataclasses import replace
+def test_the_screen_holds_the_last_shown_frame_until_the_next() -> None:
+    """Unshown frames keep what was on screen; before the first shown frame there was nothing."""
+    images = _clip(5) + [replace(im, name=f"t_{im.frame}", sequence="t") for im in _clip(2)]
+    a, b = np.full((1, 7), 1.0), np.full((2, 7), 2.0)
+    held = on_screen(images, {"s_1.jpg": a, "s_3.jpg": b})
+    assert list(held) == [f"s_{f}.jpg" for f in range(5)]  # an unshown sequence is not scored
+    assert held["s_0.jpg"].shape == (0, 7)
+    assert held["s_1.jpg"] is a and held["s_2.jpg"] is a
+    assert held["s_3.jpg"] is b and held["s_4.jpg"] is b
 
-    image = replace(_clip(1)[0], ignored=np.array([[10, 20, 30, 40]]))
-    out = in_replay_frame(image, (200, 50))
-    assert (out.width, out.height) == (200, 50)
-    np.testing.assert_allclose(out.boxes, [[0, 0, 20, 5], [100, 25, 20, 5]])
-    np.testing.assert_allclose(out.ignored, [[20, 10, 60, 20]])
+
+def test_a_shown_record_yields_its_detector_rate_arrival_gap_and_time_per_level() -> None:
+    def shown(t: float, drawn: str | None, drawn_t: float | None, level: int):
+        return edge_record.ShownFrame(
+            frame=f"{t}", arrival_s=t, drawn=drawn, drawn_arrival_s=drawn_t, level=level
+        )
+
+    frames = [
+        shown(0.0, None, None, 0),
+        shown(0.1, "a", 0.0, 0),
+        shown(0.2, "a", 0.0, 1),
+        shown(0.3, "c", 0.2, 1),
+        shown(0.4, "c", 0.2, 2),
+    ]
+    out = shown_readings(frames, "p")
+    assert out[metric_key("p", DETECTOR_RATE)] == pytest.approx(2 / 0.4)  # a, c in 0.4 s
+    assert out[arrival_gap_key("p", "p95")] == pytest.approx(0.2)  # gaps 0.1 0.2 0.1 0.2
+    # each frame is on screen until the next arrives; the last one's time is unknown
+    assert out[level_time_key("p", 0)] == pytest.approx(0.2)
+    assert out[level_time_key("p", 1)] == pytest.approx(0.2)
+    assert out[level_time_key("p", 2)] == 0
 
 
 @pytest.fixture
 def tracked(gate, monkeypatch, fake_mlflow, run_files):
     """``gate`` over ``_clip()`` as the test split, TrackEval stubbed to HOTA 0.5, IDF1 0.6."""
     monkeypatch.setattr(edge_gate.visdrone_vid, "read_split", lambda *a, **k: _clip())
-    monkeypatch.setattr(
-        edge_gate.track_scores,
-        "readings",
-        lambda images, tracked, prefix: {
-            metric_key(prefix, "HOTA"): 0.5,
-            metric_key(prefix, "IDF1"): 0.6,
-        },
-    )
+    scored: dict[str, list[str]] = {}
+
+    def readings(images, tracked, prefix):
+        scored[prefix] = [im.name for im in images]
+        return {reading_key(prefix, "HOTA"): 0.5, reading_key(prefix, "IDF1"): 0.6}
+
+    monkeypatch.setattr(edge_gate.track_scores, "readings", readings)
 
     def add(path: str, content: object) -> None:
         fake_mlflow.registry.artifacts.add(("abc", path))
@@ -268,20 +300,28 @@ def tracked(gate, monkeypatch, fake_mlflow, run_files):
 
     def record(name: str, drawn: dict[str, np.ndarray]) -> None:
         lines = [
-            edge_record.ShownFrame(frame=f, arrival_s=0.0, tracks=rows.tolist(), level=0)
-            for f, rows in drawn.items()
+            edge_record.ShownFrame(
+                frame=f,
+                arrival_s=i / 30,
+                drawn=f,
+                drawn_arrival_s=i / 30,
+                tracks=rows.tolist(),
+                level=0,
+            )
+            for i, (f, rows) in enumerate(drawn.items())
         ]
         add(edge_record.shown_path("pi5", name), "\n".join(x.model_dump_json() for x in lines))
 
-    return SimpleNamespace(gate=gate, add=add, dump=dump, record=record)
+    return SimpleNamespace(gate=gate, add=add, dump=dump, record=record, scored=scored)
 
 
 def test_every_tracks_dump_and_replay_record_is_scored_and_reported(tracked, fake_mlflow) -> None:
     images = _clip()
     tracked.dump(VARIANT, _drawn(images, from_frame=1))
     tracked.dump(TORCH, _drawn(images, from_frame=1))
-    tracked.record("replay", _drawn(images, scale=REPLAY_SCALE))
-    tracked.record("camera", {"17": np.zeros((0, 7))})
+    drawn = _drawn(images, scale=REPLAY_SCALE)
+    tracked.record("replay", {k: drawn[k] for k in ("s_0.jpg", "s_2.jpg")})  # 1 and 3 never shown
+    tracked.record("camera", {"17": np.zeros((0, 7)), "18": np.zeros((0, 7))})
     rate = metric_key(variant_device_tracking_prefix(VARIANT, "pi5"), FRAME_TO_TRACKS_RATE)
 
     assert tracked.gate(0.2207, {DESKTOP: 0.2218, rate: 14.1348}) == 0
@@ -289,14 +329,18 @@ def test_every_tracks_dump_and_replay_record_is_scored_and_reported(tracked, fak
     metrics = fake_mlflow.metrics
     for variant in (VARIANT, TORCH):
         prefix = variant_device_tracking_prefix(variant, "pi5")
-        assert metrics[metric_key(prefix, "HOTA")] == 0.5
+        assert metrics[reading_key(prefix, "HOTA")] == 0.5
         # one frame late, plus the pass's p95 over every stage but decode
         assert metrics[time_to_track_key(prefix, "p50")] == pytest.approx(1 / 30 + 0.070)
-        assert metrics[metric_key(prefix, TIME_TO_TRACK_MATCHED)] == 1.0
+        assert metrics[time_to_track_matched_key(prefix)] == 1.0
     seen = shown_tracking_prefix("pi5", "replay")
+    assert tracked.scored[seen] == [im.name for im in images]  # every frame, as held on screen
     assert metrics[time_to_track_key(seen, "p95")] == 0.0  # drawn in the replay frame
-    assert metrics[metric_key(seen, TIME_TO_TRACK_MATCHED)] == 1.0
-    assert not any("camera" in key for key in metrics)
+    assert metrics[time_to_track_matched_key(seen)] == 1.0
+    assert metrics[metric_key(seen, DETECTOR_RATE)] == pytest.approx(60)  # 2 drawn in 1/30 s
+    camera = shown_tracking_prefix("pi5", "camera")
+    assert metrics[level_time_key(camera, 0)] == pytest.approx(1 / 30)
+    assert reading_key(camera, "HOTA") not in metrics  # no ground truth
     report = fake_mlflow.texts[edge_record.tracking_report_path("pi5")]
     assert f"| `{TORCH}` | 0.5000 |" in report
     assert "| 14.13 |" in report
@@ -311,48 +355,72 @@ def test_tracking_readings_never_move_the_gate_verdict(
     assert tracked.gate(device_map, {DESKTOP: 0.2218}) == verdict
     assert (edge_record.measured_tag("pi5") in fake_mlflow.tags) == (verdict == 0)
     prefix = variant_device_tracking_prefix(VARIANT, "pi5")
-    assert fake_mlflow.metrics[metric_key(prefix, TIME_TO_TRACK_MATCHED)] == 0.0
+    assert fake_mlflow.metrics[time_to_track_matched_key(prefix)] == 0.0
     assert edge_record.tracking_report_path("pi5") in fake_mlflow.texts
 
 
-def test_a_bad_shown_record_cannot_withhold_the_measured_tag(tracked, fake_mlflow) -> None:
-    # no arrival stamp, no level
-    tracked.add(edge_record.shown_path("pi5", "broken"), '{"frame": "s_0.jpg"}')
-    with pytest.raises(ValueError):
-        tracked.gate(0.2207, {DESKTOP: 0.2218})
-    assert fake_mlflow.tags == {edge_record.measured_tag("pi5"): "true"}
+@pytest.mark.parametrize(("device_map", "verdict"), [(0.2207, 0), (0.2100, 1)])
+def test_a_bad_shown_record_is_logged_and_never_moves_the_verdict(
+    tracked, fake_mlflow, caplog, device_map: float, verdict: int
+) -> None:
+    tracked.add(edge_record.shown_path("pi5", "broken"), '{"frame": "s_0.jpg"}')  # no stamp, level
+    with caplog.at_level("ERROR"):
+        assert tracked.gate(device_map, {DESKTOP: 0.2218}) == verdict
+    assert (edge_record.measured_tag("pi5") in fake_mlflow.tags) == (verdict == 0)
+    assert "tracking readings not recorded" in caplog.text
 
 
-def test_a_tracks_dump_without_the_raw_split_names_the_raw_dir(tracked, tmp_path, caplog) -> None:
+def test_a_tracks_dump_short_of_the_split_is_an_error_for_that_dump_only(
+    tracked, fake_mlflow, caplog
+) -> None:
+    images = _clip()
+    tracked.dump(VARIANT, {k: v for k, v in _drawn(images).items() if k != "s_3.jpg"})
+    tracked.dump(TORCH, _drawn(images))
+    with caplog.at_level("ERROR"):
+        assert tracked.gate(0.2207, {DESKTOP: 0.2218}) == 0
+    assert "covers 3 of 4" in caplog.text
+    assert reading_key(variant_device_tracking_prefix(VARIANT, "pi5"), "HOTA") not in (
+        fake_mlflow.metrics
+    )
+    assert reading_key(variant_device_tracking_prefix(TORCH, "pi5"), "HOTA") in fake_mlflow.metrics
+
+
+def test_without_the_raw_split_tracking_is_skipped_with_a_warning(
+    tracked, fake_mlflow, tmp_path, caplog
+) -> None:
     tracked.dump(VARIANT, _drawn(_clip()))
     visdrone_vid.sequences_dir(tmp_path / "raw", "test").rmdir()
-    with caplog.at_level("ERROR"):
-        assert tracked.gate(0.2207, {DESKTOP: 0.2218}) == 2
-    assert "DATA__RAW_DIR" in caplog.text
+    with caplog.at_level("WARNING"):
+        assert tracked.gate(0.2207, {DESKTOP: 0.2218}) == 0
+    assert fake_mlflow.tags == {edge_record.measured_tag("pi5"): "true"}
+    assert "tracking not scored" in caplog.text and "DATA__RAW_DIR" in caplog.text
 
 
 def test_tracking_report_rows_carry_each_sources_readings() -> None:
     dumped = variant_device_tracking_prefix(VARIANT, "pi5")
     seen = shown_tracking_prefix("pi5", "replay")
-    readings = {
-        "HOTA": 0.3583,
-        "IDF1": 0.4195,
-        "AssA": 0.4915,
-        "DetA": 0.2655,
-        "IDSW": 1434.0,
-        FRAME_TO_TRACKS_RATE: 14.1348,
-        "time_to_track/p50_s": 0.2732,
-        "time_to_track/p95_s": 5.7398,
-        TIME_TO_TRACK_MATCHED: 0.5761,
-        "person/HOTA": 0.2064,
-        "person/IDF1": 0.2266,
-        "vehicle/HOTA": 0.4901,
-        "vehicle/IDF1": 0.6134,
-        "two-three-wheeler/HOTA": 0.2214,
-        "two-three-wheeler/IDF1": 0.2510,
+    fields = {"HOTA": 0.3583, "DetA": 0.2655, "AssA": 0.4915, "IDF1": 0.4195, "IDSW": 1434.0}
+    per_class = {
+        ("person", "HOTA"): 0.2064,
+        ("person", "IDF1"): 0.2266,
+        ("vehicle", "HOTA"): 0.4901,
+        ("vehicle", "IDF1"): 0.6134,
+        ("two-three-wheeler", "HOTA"): 0.2214,
+        ("two-three-wheeler", "IDF1"): 0.2510,
     }
-    metrics = {metric_key(dumped, k): v for k, v in readings.items()}
-    metrics[metric_key(seen, "HOTA")] = 0.30
+    metrics = {reading_key(dumped, f): v for f, v in fields.items()}
+    metrics |= {reading_key(dumped, f, c): v for (c, f), v in per_class.items()}
+    metrics |= {
+        metric_key(dumped, FRAME_TO_TRACKS_RATE): 14.1348,
+        time_to_track_key(dumped, "p50"): 0.2732,
+        time_to_track_key(dumped, "p95"): 5.7398,
+        time_to_track_matched_key(dumped): 0.5761,
+        reading_key(seen, "HOTA"): 0.30,
+        metric_key(seen, DETECTOR_RATE): 9.87,
+        arrival_gap_key(seen, "p95"): 0.1234,
+        level_time_key(seen, 0): 280.5,
+        level_time_key(seen, 2): 19.5,
+    }
     md = tracking_report(
         "models:/m/3", "pi5", {f"`{VARIANT}`": dumped, "shown `replay`": seen}, metrics
     )
@@ -361,10 +429,10 @@ def test_tracking_report_rows_carry_each_sources_readings() -> None:
         "\n"
         "Model: `models:/m/3`. Recorded, not gated.\n"
         "\n"
-        "| Source | HOTA | IDF1 | AssA | DetA | IDSW | Frames→tracks /s "
+        "| Source | HOTA | DetA | AssA | IDF1 | IDSW | Frames→tracks /s "
         "| Time-to-track p50 s | p95 s | Objects tracked |\n"
         "|---|---|---|---|---|---|---|---|---|---|\n"
-        "| `ncnn-fp16-640` | 0.3583 | 0.4195 | 0.4915 | 0.2655 | 1434 | 14.13 "
+        "| `ncnn-fp16-640` | 0.3583 | 0.2655 | 0.4915 | 0.4195 | 1434 | 14.13 "
         "| 0.27 | 5.74 | 57.6 % |\n"
         "| shown `replay` | 0.3000 | — | — | — | — | — | — | — | — |\n"
         "\n"
@@ -373,4 +441,8 @@ def test_tracking_report_rows_carry_each_sources_readings() -> None:
         "|---|---|---|---|---|---|---|\n"
         "| `ncnn-fp16-640` | 0.2064 | 0.2266 | 0.4901 | 0.6134 | 0.2214 | 0.2510 |\n"
         "| shown `replay` | — | — | — | — | — | — |\n"
+        "\n"
+        "| Shown record | Detector /s | Arrival gap p95 s | L0 s | L1 s | L2 s | L3 s |\n"
+        "|---|---|---|---|---|---|---|\n"
+        "| shown `replay` | 9.87 | 0.123 | 280.5 | — | 19.5 | — |\n"
     )

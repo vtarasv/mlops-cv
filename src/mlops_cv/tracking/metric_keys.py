@@ -84,13 +84,29 @@ def variant_device_tracking_prefix(variant: str, device_label: str) -> str:
 FRAME_TO_TRACKS_RATE = "frame_to_tracks_per_s"
 # The timed stages; decode stays outside the frame-to-tracks rate (a camera sends raw frames).
 TRACKING_STAGES = ("decode", "preprocess", "inference", "nms", "tracker")
-# The share of ground-truth objects a drawn track ever matched: the sample time-to-track covers.
-TIME_TO_TRACK_MATCHED = "time_to_track/matched_share"
+FRAME_TO_TRACKS_STAGES = TRACKING_STAGES[1:]
+# Under a shown record's prefix: distinct processed frames drawn per second of shown video.
+DETECTOR_RATE = "detector_per_s"
 
 
 def time_to_track_key(tracking_prefix: str, stat: str) -> str:
     """One time-to-track statistic: ``<tracking prefix>/time_to_track/<stat>_s``."""
     return metric_key(metric_key(tracking_prefix, "time_to_track"), f"{stat}_s")
+
+
+def time_to_track_matched_key(tracking_prefix: str) -> str:
+    """The share of ground-truth objects a drawn track ever matched: time-to-track's sample."""
+    return metric_key(metric_key(tracking_prefix, "time_to_track"), "matched_share")
+
+
+def arrival_gap_key(shown_prefix: str, stat: str) -> str:
+    """Shown frame's arrival minus its drawn frame's: ``<shown prefix>/arrival_gap/<stat>_s``."""
+    return metric_key(metric_key(shown_prefix, "arrival_gap"), f"{stat}_s")
+
+
+def level_time_key(shown_prefix: str, level: int) -> str:
+    """Seconds of shown video at one degradation level: ``<shown prefix>/level/L<level>_s``."""
+    return metric_key(metric_key(shown_prefix, "level"), f"L{level}_s")
 
 
 def shown_tracking_prefix(device_label: str, name: str) -> str:

@@ -96,12 +96,21 @@ def test_shown_frame_record_is_pinned_and_round_trips() -> None:
 
 def test_a_shown_record_reads_back_as_the_tracks_drawn_per_shown_frame() -> None:
     blank = '{"frame":"uav0000009_03358_v_0000013.jpg","arrival_s":0.43,"level":2}'
-    drawn = edge_record.shown_tracks(f"{GOLDEN_SHOWN}\n{blank}\n")
+    frames = edge_record.read_shown(f"{GOLDEN_SHOWN}\n{blank}\n")
+    assert [f.level for f in frames] == [1, 2]
+    drawn = edge_record.shown_tracks(frames)
     assert list(drawn) == ["uav0000009_03358_v_0000012.jpg", "uav0000009_03358_v_0000013.jpg"]
     np.testing.assert_array_equal(
         drawn["uav0000009_03358_v_0000012.jpg"], [[10.5, 20.25, 30, 40.75, 0.875, 1, 7]]
     )
     assert drawn["uav0000009_03358_v_0000013.jpg"].shape == (0, 7)
+
+
+def test_a_frame_shown_twice_reads_back_as_its_last_showing() -> None:
+    """The later showing is what stays on screen until the next frame."""
+    again = '{"frame":"uav0000009_03358_v_0000012.jpg","arrival_s":0.5,"level":3}'
+    drawn = edge_record.shown_tracks(edge_record.read_shown(f"{GOLDEN_SHOWN}\n{again}"))
+    assert drawn["uav0000009_03358_v_0000012.jpg"].shape == (0, 7)
 
 
 def test_a_frame_shown_without_boxes_names_no_drawn_frame() -> None:

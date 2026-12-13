@@ -168,6 +168,7 @@ def test_tracking_mode_dumps_tracks_stage_timings_and_thermals(
     from mlops_cv.data.visdrone_vid import sequences_dir
     from mlops_cv.tracking.metric_keys import (
         FRAME_TO_TRACKS_RATE,
+        FRAME_TO_TRACKS_STAGES,
         TRACKING_STAGES,
         stage_latency_key,
         variant_device_tracking_prefix,
@@ -219,7 +220,7 @@ def test_tracking_mode_dumps_tracks_stage_timings_and_thermals(
     rate = mlflow.metrics[
         metric_key(variant_device_tracking_prefix(variant, "pi5"), FRAME_TO_TRACKS_RATE)
     ]
-    total_s = sum(sum(timings.stages_ms[s]) for s in TRACKING_STAGES[1:]) / 1000
+    total_s = sum(sum(timings.stages_ms[s]) for s in FRAME_TO_TRACKS_STAGES) / 1000
     assert rate == pytest.approx(2 / total_s)  # decode excluded
 
 

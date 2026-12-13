@@ -12,7 +12,7 @@ from mlops_cv.config.settings import EdgeTrackerSettings
 from mlops_cv.data.convert_visdrone_vid import YOLO_NAMES
 from mlops_cv.edge.runtime import decode
 from mlops_cv.serving import prepost
-from mlops_cv.tracking.metric_keys import TRACKING_STAGES
+from mlops_cv.tracking.metric_keys import FRAME_TO_TRACKS_STAGES
 
 NMS_IOU = 0.7  # ultralytics predict's
 # trackers counts its lost-track buffer in frames at this rate; with timestamps it is buffer / 30 s.
@@ -89,4 +89,6 @@ def track(
     rows = tracker.update(boxes, timestamp)
     t4 = time.perf_counter()
     ms = 1000 * np.diff([t0, t1, t2, t3, t4])
-    return rows, dict(zip(TRACKING_STAGES[1:], ms.tolist(), strict=True))  # decode is the caller's
+    return rows, dict(
+        zip(FRAME_TO_TRACKS_STAGES, ms.tolist(), strict=True)
+    )  # decode is the caller's

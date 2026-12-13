@@ -81,3 +81,15 @@ def test_track_maps_a_frame_to_tracks_in_source_pixels_with_stage_times() -> Non
     assert out[:, :6].ravel().tolist() == pytest.approx([24, 8, 40, 24, 0.9, 1], abs=1e-3)
     assert list(ms) == ["preprocess", "inference", "nms", "tracker"]
     assert all(v >= 0 for v in ms.values())
+
+
+def test_the_tracker_floor_and_iou_are_the_runtime_predict_defaults() -> None:
+    """One NMS setting on the device: the tracker's floor is the conf the runtime predicts at."""
+    import inspect
+
+    from mlops_cv.edge.runtime import NcnnDetector
+    from mlops_cv.edge.tracker import NMS_IOU
+
+    defaults = inspect.signature(NcnnDetector.predict).parameters
+    assert EdgeTrackerSettings().conf_floor == defaults["conf"].default == 0.25
+    assert NMS_IOU == defaults["iou"].default == 0.7

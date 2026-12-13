@@ -18,6 +18,7 @@ from mlops_cv.data.subset import (
     manifest_rows,
     raw_split_dir,
 )
+from mlops_cv.startup import StartupError
 
 IGNORED_CATEGORY = 0
 BOX_COLS = slice(2, 6)  # left, top, width, height
@@ -77,6 +78,18 @@ def read_sequence(
 def sequences_dir(raw_dir: Path, split: str) -> Path:
     """The directory holding one raw split's sequences, one JPEG directory each."""
     return raw_dir / raw_split_dir(split) / "sequences"
+
+
+def split_sequences(raw_dir: Path, split: str) -> list[Path]:
+    """One raw split's sequence directories, in name order; none is a startup error."""
+    root = sequences_dir(raw_dir, split)
+    sequences = sorted(p for p in root.glob("*") if p.is_dir())
+    if not sequences:
+        raise StartupError(
+            f"no {split} sequences in {root} (DATA__RAW_DIR) — rsync them from the desktop, "
+            "see 'Set up the Pi' in docs/edge.md"
+        )
+    return sequences
 
 
 def subset_frames(subset_dir: Path, split: str) -> dict[str, list[int]]:

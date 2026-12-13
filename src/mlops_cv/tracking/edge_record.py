@@ -93,6 +93,11 @@ def package_versions(tags: Mapping[str, str], label: str) -> dict[str, str]:
     return {key.removeprefix(prefix): v for key, v in tags.items() if key.startswith(prefix)}
 
 
+def threads_tag(label: str) -> str:
+    """The run tag holding the thread count the device's last bench ran its detector at."""
+    return f"{OPTIMIZE_PREFIX}.threads.{label}"
+
+
 def measured_tag(label: str) -> str:
     """Set by the desktop gate once every variant's device reading is within tolerance."""
     return f"{OPTIMIZE_PREFIX}.measured.{label}"

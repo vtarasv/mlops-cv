@@ -86,3 +86,21 @@ def test_the_replay_record_is_pinned() -> None:
         frames=[f"{SEQ}_0000001.jpg"],
     )
     assert record.model_dump_json() == GOLDEN_RECORD
+
+
+def test_a_failed_rerun_leaves_no_record_beside_the_truncated_file(raw, tmp_path) -> None:
+    """The record marks a complete file: a re-run that fails midway must remove the old one."""
+    seq = sequences_dir(raw, "test") / SEQ
+    out = tmp_path / "replay"
+    replay.convert(seq, out, (32, 18))
+    (seq / "0000003.jpg").write_bytes(b"not a jpeg")
+    with pytest.raises(ValueError, match="cannot decode"):
+        replay.convert(seq, out, (32, 18))
+    assert not replay.record_path(out, SEQ).exists()
+
+
+def test_ground_truth_maps_into_the_replay_frame_by_the_resize() -> None:
+    """680 x 382 -> 1280 x 720 scales x by 1280/680 and y by 720/382, for xywh and xyxy alike."""
+    boxes = np.array([[68.0, 38.2, 136.0, 76.4], [0.0, 0.0, 680.0, 382.0]])
+    got = replay.to_replay_frame(boxes, (680, 382), (1280, 720))
+    np.testing.assert_allclose(got, [[128, 72, 256, 144], [0, 0, 1280, 720]])

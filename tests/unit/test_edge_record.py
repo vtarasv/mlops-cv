@@ -118,3 +118,8 @@ def test_tracking_timings_are_pinned_and_round_trip() -> None:
     )
     assert timings.model_dump_json() == GOLDEN_TIMINGS
     assert edge_record.TrackingTimings.model_validate_json(GOLDEN_TIMINGS) == timings
+
+
+def test_the_thread_count_tag_is_pinned_and_not_read_as_a_package() -> None:
+    assert edge_record.threads_tag("pi5") == "optimize.threads.pi5"
+    assert edge_record.package_versions({edge_record.threads_tag("pi5"): "4"}, "pi5") == {}

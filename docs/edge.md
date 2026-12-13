@@ -95,8 +95,9 @@ within 0.5 pt (`OPTIMIZE__DEVICE_TOLERANCE_PT`); otherwise it exits 1. The run g
 
 **Tracking mode** (`--tracking`, on the edge image; `--threads`, default 4, sets ncnn's threads
 before the model loads, for the whole bench) adds a pass over every frame of the 17 test sequences
-after the detection dump. Each sequence is decoded into memory before it is timed; decode is
-timed but left out of the frame-to-tracks rate. Frame timestamps are frame index ÷ 30 fps
+after the detection dump. Frames are decoded in chunks of at most 1.2 GB ahead of the timed
+frames (the largest sequence decodes to 3.3 GB (M), too much for the Pi's 8 GB beside the rest);
+decode is timed but left out of the frame-to-tracks rate. Frame timestamps are frame index ÷ 30 fps
 (VisDrone-VID publishes no rate, (A)). The tracker is `edge/tracker.py`: one ByteTrack per merged
 class, fresh per sequence, no camera-motion compensation, set by `EDGE__TRACKER__*`. Activation
 0.6, high 0.6 and IoU 0.1 with a 0.25 floor were chosen on val at 30 Hz (M); 2 updates to confirm
@@ -113,7 +114,8 @@ bench run without it overwrites the Pi 5's readings.
 
 **Running again** replaces the readings: the bench clears the pass tag and overwrites the dumps,
 and the gate rescores every published variant. After a reflash or a package change, re-bench every
-variant (no `--variants`) before gating.
+variant (no `--variants`), with `--tracking` too if the run has tracks, before gating.
+The bench tags its ncnn thread count as `optimize.threads.<label>`.
 
 ## Replay files
 
@@ -191,11 +193,12 @@ against the desktop's NCNN reading, not the training run's `test/*`.
 
 Tracking adds to the same record run, all built in `tracking/edge_record.py` and
 `tracking/metric_keys.py`: a tracks dump `edge/<label>/<variant>/tracks.json` (rows
-`[x1, y1, x2, y2, conf, cls, track_id]` per frame file name) with its `timings.json`, the per-shown-frame record
-`edge/<label>/shown/<name>.jsonl` (one `ShownFrame` per frame the operator saw: its arrival stamp,
-the frame whose tracks it drew and that frame's stamp, the tracks, the degradation level),
-tracking scores and the frame-to-tracks rate under `optimize/<variant>/device/<label>/tracking/*`,
-and per-stage timings under `.../latency/<stage>/*`.
+`[x1, y1, x2, y2, conf, cls, track_id]` per frame file name) with its `timings.json`, the
+per-shown-frame record `edge/<label>/shown/<name>.jsonl` (one `ShownFrame` per frame the operator
+saw: its arrival stamp, the frame whose tracks it drew and that frame's stamp, the tracks, the
+degradation level), tracking scores and the frame-to-tracks rate under
+`optimize/<variant>/device/<label>/tracking/*`, and per-stage timings under
+`.../latency/<stage>/*`.
 
 The device is never on the promotion path: the CT pipeline publishes the edge ladder and promotes
 on the served tag alone. The bench and the gate run out of band, adding readings to the same

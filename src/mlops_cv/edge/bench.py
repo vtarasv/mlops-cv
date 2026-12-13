@@ -25,7 +25,7 @@ from mlops_cv import benchmark as benchmark_mod
 from mlops_cv.config import Settings, get_settings
 from mlops_cv.config.settings import EdgeTrackerSettings
 from mlops_cv.data.subset import IMAGES_DIRNAME, frame_name
-from mlops_cv.data.visdrone_vid import FPS, sequences_dir
+from mlops_cv.data.visdrone_vid import FPS, split_sequences
 from mlops_cv.edge.runtime import NcnnDetector
 from mlops_cv.edge.tracker import Detector, Tracker, track
 from mlops_cv.optimize.variants import EDGE, Variant, served_variant
@@ -183,8 +183,10 @@ def thermal_log() -> Iterator[list[edge_record.ThermalSample]]:
         thread.join()
 
 
-def tracking_metrics(ms: dict[str, list[float]], variant: str, label: str) -> dict[str, float]:
-    """Stage percentiles, and the frame-to-tracks rate over every stage but decode."""
+def tracking_metrics(
+    ms: dict[str, list[float]], variant: str, label: str
+) -> tuple[dict[str, float], float]:
+    """Stage percentiles with the frame-to-tracks rate over every stage but decode; the rate."""
     out = {
         stage_latency_key(variant, label, stage, f"p{p}"): float(np.percentile(ms[stage], p))
         for stage in TRACKING_STAGES
@@ -192,7 +194,8 @@ def tracking_metrics(ms: dict[str, list[float]], variant: str, label: str) -> di
     }
     timed_s = sum(sum(ms[stage]) for stage in TRACKING_STAGES[1:]) / 1000
     rate_key = metric_key(variant_device_tracking_prefix(variant, label), FRAME_TO_TRACKS_RATE)
-    return out | {rate_key: len(ms["decode"]) / timed_s}
+    rate = len(ms["decode"]) / timed_s
+    return out | {rate_key: rate}, rate
 
 
 def record_tracking_pass(
@@ -210,11 +213,8 @@ def record_tracking_pass(
     timings = edge_record.TrackingTimings(threads=threads, stages_ms=ms, thermal=thermal)
     mlflow.log_dict(edge_record.to_payload(tracks), edge_record.tracks_path(label, variant))
     mlflow.log_dict(timings.model_dump(), edge_record.timings_path(label, variant))
-    readings = tracking_metrics(ms, variant, label)
+    readings, rate = tracking_metrics(ms, variant, label)
     mlflow.log_metrics(readings)
-    rate = readings[
-        metric_key(variant_device_tracking_prefix(variant, label), FRAME_TO_TRACKS_RATE)
-    ]
     hottest = max((t.temp_c for t in thermal), default=float("nan"))
     logger.info(f"{variant}: {len(tracks)} frames at {rate:.2f} frames/s, SoC max {hottest} C")
 
@@ -233,13 +233,7 @@ def main(argv: list[str] | None = None) -> int:
             f"no {SPLIT} frames in {images_dir} (DATA__SUBSET_DIR) — rsync the split from the "
             "desktop, see 'Set up the Pi' in docs/edge.md"
         )
-    seq_root = sequences_dir(settings.data.raw_dir, SPLIT)
-    sequences = sorted(p for p in seq_root.glob("*") if p.is_dir())
-    if args.tracking and not sequences:
-        raise StartupError(
-            f"no {SPLIT} sequences in {seq_root} (DATA__RAW_DIR) — rsync them from the desktop, "
-            "see 'Set up the Pi' in docs/edge.md"
-        )
+    sequences = split_sequences(settings.data.raw_dir, SPLIT) if args.tracking else []
 
     mlflow = client.connect(settings, experiment=False)
     version = champion.resolve(settings, args.model_version, target=EDGE)
@@ -264,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
             mlflow.delete_tag(tag)
         mlflow.set_tags(
             {edge_record.package_tag(label, pkg): v for pkg, v in installed_versions().items()}
+            | {edge_record.threads_tag(label): str(args.threads)}
         )
         for variant_name, uri in selected.items():
             imgsz = Variant.parse(variant_name).imgsz

@@ -122,6 +122,7 @@ def test_main_dumps_val_settings_detections_times_and_retags(
     )
     assert sorted(mlflow.deleted) == ["optimize.measured.pi5", "optimize.pi5.torch"]
     assert mlflow.tags["optimize.pi5.numpy"] == np.__version__
+    assert mlflow.tags[edge_record.threads_tag("pi5")] == "4"  # every bench records it
 
 
 @pytest.mark.parametrize("pkg", bench.VERSIONED_PACKAGES)
@@ -202,6 +203,7 @@ def test_tracking_mode_dumps_tracks_stage_timings_and_thermals(
 
     variant = "ncnn-fp16-640"
     assert TrackingStub.threads == [3]
+    assert mlflow.tags[edge_record.threads_tag("pi5")] == "3"
     assert mlflow.dicts[edge_record.tracks_path("pi5", variant)] == {
         "uav0000009_03358_v_0000001.jpg": [],
         "uav0000009_03358_v_0000002.jpg": [[24.0, 8.0, 40.0, 24.0, 0.8999999761581421, 1.0, 1.0]],

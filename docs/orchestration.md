@@ -6,7 +6,7 @@ two DAGs from one factory, one per deployment target: `aerial_object_detection_c
 pipeline if not), **profile** it (quality report + drift baseline, skipped when already up to
 date — see [batch-pipeline.md](batch-pipeline.md)), validate what training will consume, train a
 challenger, evaluate it against the champion, and **only on a champion/challenger win** build
-and benchmark its serving variants, then promote it to the `champion` alias of its target's
+and benchmark its serving variants, then promote it to its model line's champion alias in its target's
 registered model. Both DAGs fire on an external *new data* asset event (the weekly cron is off for now) — the hook whatever admits new
 labeled data POSTs when the dataset actually changes.
 
@@ -127,8 +127,8 @@ Every task is a thin wrapper over `mlops_cv` code — the DAG contains orchestra
     **child** of the training run (see [optimization.md](optimization.md)). Runs **only on a gate
     pass**, so only a winner earns the GPU minutes. A failed optimize fails the run and leaves the
     alias where it was; retry by clearing `optimize`.
-11. **`promote`** (in-process) — points the target's `champion` registry alias at the challenger
-    version. It refuses a version whose training run lacks a passing `gate.passed` tag or that is not
+11. **`promote`** (in-process) — points the champion alias of the challenger's model line at the
+    challenger version. It refuses a version whose training run lacks a passing `gate.passed` tag or that is not
     **servable**, so the alias never points at a version the services cannot start on.
 
 ### Params, pool and timeouts

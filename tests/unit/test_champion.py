@@ -9,10 +9,28 @@ import types
 import pytest
 
 from mlops_cv.config import Settings, load_settings
+from mlops_cv.config.settings import ModelLine
 from mlops_cv.startup import StartupError
 from mlops_cv.tracking import champion
 
 NAME = "aerial-object-detector-server"
+SERVER_ALIAS = "champion-yolo26m-1280"  # the server's served line until settings name it
+
+
+# --- the alias grammar ---
+
+
+def test_alias_names_the_model_line() -> None:
+    """Golden: the registry stores this string; a rename strands every promoted line."""
+    assert champion.alias(ModelLine("yolo26n", 640)) == "champion-yolo26n-640"
+
+
+def test_uri_addresses_the_served_lines_champion() -> None:
+    assert champion.uri(Settings(), "server") == f"models:/{NAME}@{SERVER_ALIAS}"
+    assert (
+        champion.uri(Settings(), "edge")
+        == "models:/aerial-object-detector-edge@champion-yolo26n-1280"
+    )
 
 
 # --- the alias ---
@@ -24,7 +42,17 @@ def test_resolves_the_alias_to_the_promoted_version(registry) -> None:
     found = champion.resolve(Settings(), target="server", registry=registry)
 
     assert found.version == "9"
-    assert registry.asked == [("alias", NAME, "champion")]
+    assert registry.asked == [("alias", NAME, SERVER_ALIAS)]
+
+
+def test_resolves_a_named_lines_champion(registry) -> None:
+    registry.promote(version="4", alias="champion-yolo26n-320")
+
+    found = champion.resolve(
+        Settings(), target="edge", line=ModelLine("yolo26n", 320), registry=registry
+    )
+
+    assert found.version == "4"
 
 
 def test_resolves_a_pinned_version_number_without_touching_the_alias(registry) -> None:
@@ -43,7 +71,7 @@ def test_no_champion_is_a_named_refusal_not_a_traceback(registry) -> None:
     with pytest.raises(StartupError) as exc:
         champion.resolve(Settings(), target="server", registry=registry)
     message = str(exc.value)
-    assert "champion" in message  # which alias
+    assert SERVER_ALIAS in message  # which alias
     assert NAME in message  # on which model
     assert "make train" in message  # and how to get one
 
@@ -91,9 +119,9 @@ def test_a_training_run_that_is_gone_is_a_named_refusal(registry) -> None:
 
 def test_each_target_resolves_its_own_registered_model(registry) -> None:
     """A challenger is only ever compared with its own target's champion."""
-    registry.promote(version="3")
+    registry.promote(version="3", alias="champion-yolo26n-1280")
     champion.resolve(Settings(), target="edge", registry=registry)
-    assert registry.asked == [("alias", "aerial-object-detector-edge", "champion")]
+    assert registry.asked == [("alias", "aerial-object-detector-edge", "champion-yolo26n-1280")]
 
 
 # --- the training imgsz ---
@@ -110,6 +138,18 @@ def test_an_unknown_training_imgsz_is_a_named_refusal(registry, run_id: str | No
     registry.add_run("no-params")
     with pytest.raises(StartupError, match="make train"):
         champion.training_imgsz(run_id, registry=registry)
+
+
+def test_training_line_is_the_runs_model_size_and_imgsz(registry) -> None:
+    """ultralytics logs the weights path as ``model``; the line names the size."""
+    registry.add_run("train-9", params={"model": "/repo/runs/yolo26n.pt", "imgsz": "640"})
+    assert champion.training_line("train-9", registry=registry) == ModelLine("yolo26n", 640)
+
+
+def test_a_run_without_a_model_param_has_no_line(registry) -> None:
+    registry.add_run("no-model", params={"imgsz": "640"})
+    with pytest.raises(StartupError, match="make train"):
+        champion.training_line("no-model", registry=registry)
 
 
 # --- the session ---

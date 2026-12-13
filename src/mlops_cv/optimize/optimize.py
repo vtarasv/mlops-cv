@@ -108,7 +108,7 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
 
 def model_uri(args: argparse.Namespace, settings: Settings) -> str:
     """Which model to optimize: an explicit URI, else the champion."""
-    return str(args.model) if args.model else client.champion_uri(settings, args.target)
+    return str(args.model) if args.model else champion.uri(settings, args.target)
 
 
 def record_tags(

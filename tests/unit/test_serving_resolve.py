@@ -79,7 +79,7 @@ def test_resolve_graph_asks_the_registry_for_the_champion_alias(
 
     settings = Settings()
     resolve_graph(settings, registry=registry)
-    assert registry.asked == [("alias", "aerial-object-detector-server", "champion")]
+    assert registry.asked == [("alias", "aerial-object-detector-server", "champion-yolo26m-1280")]
 
 
 def test_no_champion_alias_fails_fast_with_the_promotion_hint(registry) -> None:

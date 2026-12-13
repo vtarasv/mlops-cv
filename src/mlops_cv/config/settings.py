@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -24,13 +24,19 @@ class DataSettings(BaseModel):
     dataset_yaml: Path = Path("configs/datasets/VisDrone-VID-merged.yaml")
 
 
+class ModelLine(NamedTuple):
+    """A model size at one imgsz on a deployment target: versions compete only within a line."""
+
+    model: str  # e.g. "yolo26n"
+    imgsz: int
+
+
 class MlflowSettings(BaseModel):
     """MLflow tracking + registry coordinates."""
 
     tracking_uri: str = "http://localhost:5000"
     experiment: str = "aerial-object-detection"
     registered_model_prefix: str = "aerial-object-detector"
-    champion_alias: str = "champion"  # registry alias marking the deployed model
 
     def registered_model(self, target: str) -> str:
         """Each deployment target's own registered model (own champion, own gate)."""

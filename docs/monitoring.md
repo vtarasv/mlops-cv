@@ -104,7 +104,7 @@ consumers.
 
 ```mermaid
 flowchart LR
-    alias["registry alias\n'champion'"] --> version["model version"]
+    alias["registry alias\n'champion-&lt;model&gt;-&lt;imgsz&gt;'"] --> version["model version"]
     version -- "run that produced it" --> train["training run"]
     train -- "data.version tag" --> data["data version run\n(the published profile)"]
     data -- "profile/ artifact" --> csv["drift_baseline.csv\none row per training scene"]

@@ -29,7 +29,7 @@ And once, at startup:
 
 ```mermaid
 flowchart LR
-    alias["registry alias\n'champion'"] --> version["model version"]
+    alias["registry alias\n'champion-&lt;model&gt;-&lt;imgsz&gt;'"] --> version["model version"]
     version -- "published-graph\nversion tag" --> uri["runs:/... ONNX artifact"]
     uri -- "proxied artifact\ndownload" --> local["local graph"]
     local --> session["CUDA-EP session\n(names + imgsz read from\ngraph metadata)"]
@@ -39,8 +39,9 @@ flowchart LR
 
 The service resolves the champion **once at startup**:
 
-1. The `champion` alias on `aerial-object-detector-server` (the server deployment target's
-   registered model) names the model version.
+1. The champion alias of the server's served model line (`champion-<model>-<imgsz>`) on
+   `aerial-object-detector-server` (the server deployment target's registered model) names the
+   model version.
 2. The version's `optimize.onnx_<imgsz>` tag, at the imgsz its training run trained at, carries
    the full `runs:/…` URI of the ONNX graph the optimization harness published for it.
 3. The artifact downloads through the tracking server's proxied artifacts — the only

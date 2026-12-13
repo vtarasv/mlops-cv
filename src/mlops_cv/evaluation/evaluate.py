@@ -71,7 +71,7 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
         "--target",
         choices=TARGETS,
         default=SERVER,
-        help="deployment target: whose champion the challenger is gated against",
+        help="deployment target: whose line champion the challenger is gated against",
     )
     p.add_argument(
         "--head",
@@ -180,7 +180,8 @@ def main(argv: list[str] | None = None) -> int:
 
     data_yaml = dataset_yaml(settings)
     weights, model_ref = resolve_model(args.model)
-    imgsz = args.imgsz or champion_mod.training_imgsz(source_run_id(args.model))
+    line = champion_mod.training_line(source_run_id(args.model))
+    imgsz = args.imgsz or line.imgsz
     head = exported_head(args.target, args.head)
     images_dir = settings.data.subset_dir / IMAGES_DIRNAME / args.split
 
@@ -203,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         mlflow.log_metrics(candidate)
 
-        champion = gate_mod.fetch_champion_metrics(settings, args.target)
+        champion = gate_mod.fetch_champion_metrics(settings, args.target, line)
         thresholds = gate_mod.GateThresholds(
             min_map50_95=args.min_map50_95,
             min_map50=args.min_map50,

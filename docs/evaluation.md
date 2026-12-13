@@ -16,7 +16,7 @@ flowchart LR
     val --> vis["demo videos +<br/>TP/FP crops"]
     metrics --> gate{"gate<br/>floors + champion/challenger"}
   end
-  champ[["registry champion<br/>models:/…@champion"]] -->|logged metrics| gate
+  champ[["line champion<br/>models:/…@champion-&lt;model&gt;-&lt;imgsz&gt;"]] -->|logged metrics| gate
   metrics -->|"&lt;split&gt;/* metrics"| mlflow[("MLflow")]
   vis -->|"demo/ · error_analysis/"| mlflow
   gate -->|"report.md · metrics.csv · gate tag"| mlflow
@@ -26,9 +26,9 @@ flowchart LR
 
 ```bash
 # The champion (brings the MLflow stack up first):
-make eval MODEL=models:/aerial-object-detector-server@champion
+make eval MODEL=models:/aerial-object-detector-server@champion-yolo26m-1280
 # or directly (the stack must be up — `make mlflow-up`):
-uv run python -m mlops_cv.evaluation --model models:/aerial-object-detector-server@champion --batch 16
+uv run python -m mlops_cv.evaluation --model models:/aerial-object-detector-server@champion-yolo26m-1280 --batch 16
 
 # Evaluate a fresh training run ONTO that run (one run = one model version's full record):
 make eval MODEL=runs:/<run_id>/weights/best.pt RUN_ID=<run_id>
@@ -39,13 +39,13 @@ make promote RUN_ID=<run_id>
 # An edge model: add TARGET=edge to eval, optimize and promote.
 ```
 
-`--target server|edge` (default `server`) picks whose champion the challenger is gated against:
-each deployment target has its own registered model, champion and gate.
+`--target server|edge` (default `server`) picks the registered model: each deployment target has
+its own, holding all its model lines.
 `--head one-to-one|one-to-many` (default `one-to-many`) is the detection head scored, the one optimization exports;
 the edge always scores one-to-many (NCNN has no end2end export). The run is tagged `eval.head`.
 The split is scored at the model's training imgsz, read off its training run (`--imgsz`
-overrides). The champion's reading was taken at its own imgsz, so a 640 challenger can be gated
-against a 1280 champion.
+overrides). The model's line (its size and imgsz, from the same run's params) picks the champion
+it is gated against.
 
 `--model` is an MLflow URI: a registry ref (`models:/<name>@<alias>`, `models:/<name>/<version>`) or a
 run URI (`runs:/<id>/<path>`); the model's `best.pt` is downloaded automatically. The run logs to the server
@@ -97,10 +97,16 @@ The gate returns a single pass/fail from two parts:
 1. **Absolute floors** — each of `--min-map/--min-map50/--min-precision/--min-recall` is a lower
    bound on the corresponding `<split>/*` metric (`>=`, boundary inclusive); all default to `0.0`
    (no floor).
-2. **Champion / challenger** — the candidate's `mAP50-95` must beat the current champion's by at
-   least `--min-improvement` (default `0.01`, ≈1 mAP point). The champion is the model version
-   carrying the `champion` registry alias; its metrics are read from the run that produced it. With
-   **no champion yet** (first model), this is a bootstrap win and only the floors apply.
+2. **Champion / challenger** — the candidate's `mAP50-95` must beat its model line's champion's
+   by at least `--min-improvement` (default `0.01`, ≈1 mAP point). The champion is the version
+   carrying the line's alias `champion-<model>-<imgsz>` (e.g. `champion-yolo26n-640`); its metrics
+   are read from the run that produced it. With **no champion on the line yet** (its first model),
+   this is a bootstrap win and only the floors apply.
+
+   Versions are compared only within one line. mAP cannot express what a deployment target can
+   run: yolo26s@640 beats yolo26n@640 on mAP but runs at under half the edge device's 10 Hz
+   tracker rate, so a cross-line win would displace the servable champion. Which line a target
+   serves is its serving configuration, not a gate verdict.
 
 `passed` is *all floors AND the challenger comparison*. The decision logic is a pure function, so a
 continuous-training orchestrator can call it directly or branch on the verdict line / `gate.passed`

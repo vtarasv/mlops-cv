@@ -26,7 +26,7 @@ from pydantic import model_validator
 
 from mlops_cv.autolabel.labeler import Labeler, Labels, above, read_rgb, track_clip, tracker_args
 from mlops_cv.config.settings import SAM3, AutolabelTracker
-from mlops_cv.tuning.autolabel_visdrone_vid import visdrone_vid
+from mlops_cv.data import visdrone_vid as raw_vid
 
 logger = logging.getLogger(__name__)
 
@@ -289,7 +289,7 @@ class VideoTracker:
     def frames(
         self,
         labeler: Labeler,
-        images: list[visdrone_vid.Image],
+        images: list[raw_vid.Image],
         stored: dict[str, Labels] | None = None,
         floor: float | None = None,
     ) -> Iterator[tuple[Labels, Labels | None, int]]:
@@ -327,7 +327,7 @@ class VideoTracker:
 def video_tracks(
     labeler: Labeler,
     cfg: Tracker,
-    images: list[visdrone_vid.Image],
+    images: list[raw_vid.Image],
     raw: list[Labels] | None = None,
     floor: float | None = None,
 ) -> Iterator[tuple[Labels, Labels | None, int]]:
@@ -350,7 +350,7 @@ def video_tracks(
 
 def box_tracks(
     tracker: AutolabelTracker,
-    images: list[visdrone_vid.Image],
+    images: list[raw_vid.Image],
     detections: list[Labels],
     floor: float | None = None,
     workers: int = WORKERS,
@@ -368,7 +368,7 @@ def box_tracks(
 
 
 def track_clip_from_disk(
-    model: str, args: dict[str, Any], clip: list[tuple[visdrone_vid.Image, Labels]]
+    model: str, args: dict[str, Any], clip: list[tuple[raw_vid.Image, Labels]]
 ) -> list[tuple[Labels, int]]:
     """``track_clip`` with each frame read in the worker, so no frame crosses processes."""
     return list(track_clip(model, args, ((read_rgb(im.path), det) for im, det in clip)))

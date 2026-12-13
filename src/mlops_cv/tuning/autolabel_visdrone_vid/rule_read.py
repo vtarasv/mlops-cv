@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from mlops_cv.data import visdrone_vid as raw_vid
 from mlops_cv.startup import exits_on_startup_error
 from mlops_cv.tuning.autolabel_visdrone_vid import visdrone_vid
 
@@ -25,13 +26,13 @@ logger = logging.getLogger(__name__)
 
 def both_rules(
     detections: Mapping[str, np.ndarray],
-    images: list[visdrone_vid.Image],
+    images: list[raw_vid.Image],
     rule_yaml: Path,
     repo_yaml: Path,
     split: str,
 ) -> dict[str, float]:
     """``split``'s readings under VisDrone's rule and, on the same detections, under the repo's."""
-    rule = visdrone_vid.drop_all_ignored(detections, images)
+    rule = raw_vid.drop_all_ignored(detections, images)
     return visdrone_vid.readings(
         rule, rule_yaml, split, visdrone_vid.visdrone_rule_split(split)
     ) | visdrone_vid.readings(detections, repo_yaml, split, split)
@@ -67,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     mlflow = client.connect(settings)
     subset_dir = settings.data.subset_dir
     split = args.split
-    images = visdrone_vid.read_split(settings.data.raw_dir, subset_dir, split)
+    images = raw_vid.read_split(settings.data.raw_dir, subset_dir, split)
     rule_yaml, repo_yaml = visdrone_vid.rule_yaml(settings, split), dataset_yaml(settings)
 
     for trial in args.trials:

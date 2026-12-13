@@ -17,12 +17,12 @@ from pydantic import ValidationError
 from mlops_cv.autolabel import labeler
 from mlops_cv.autolabel.labeler import Labels
 from mlops_cv.config.settings import BoxFilter
+from mlops_cv.data import visdrone_vid as raw_vid
 from mlops_cv.data.subset import MANIFEST_FIELDS, csv_line, image_relpath, label_relpath
 from mlops_cv.tuning.autolabel_visdrone_vid import (
     autolabels,
     label_eval,
     open_vocab,
-    track_scores,
     tracks,
     visdrone_vid,
 )
@@ -36,13 +36,13 @@ def test_ignored_rule_uses_the_union_of_regions() -> None:
     # Each region covers 4 of the box's 10 columns: kept against either alone, dropped by both.
     box = np.array([[20, 1, 10, 10]])
     a, b = [21, 1, 3, 20], [26, 1, 3, 20]
-    assert visdrone_vid.outside_ignored(box, np.array([a]), 64, 32).all()
-    assert visdrone_vid.outside_ignored(box, np.array([b]), 64, 32).all()
-    assert not visdrone_vid.outside_ignored(box, np.array([a, b]), 64, 32).any()
+    assert raw_vid.outside_ignored(box, np.array([a]), 64, 32).all()
+    assert raw_vid.outside_ignored(box, np.array([b]), 64, 32).all()
+    assert not raw_vid.outside_ignored(box, np.array([a, b]), 64, 32).any()
 
 
 def test_ignored_rule_keeps_everything_without_regions() -> None:
-    assert visdrone_vid.outside_ignored(np.array([[0, 0, 5, 5]]), np.zeros((0, 4)), 8, 8).all()
+    assert raw_vid.outside_ignored(np.array([[0, 0, 5, 5]]), np.zeros((0, 4)), 8, 8).all()
 
 
 @pytest.fixture
@@ -79,7 +79,7 @@ def dirs(tmp_path: Path) -> tuple[Path, Path]:
 
 def test_read_split_reads_the_subset_frames_through_the_rule(dirs: tuple[Path, Path]) -> None:
     raw, subset = dirs
-    first, last = visdrone_vid.read_split(raw, subset, "val")
+    first, last = raw_vid.read_split(raw, subset, "val")
     assert (first.name, last.name) == ("uav1_v_0000001.jpg", "uav1_v_0000021.jpg")
     assert first.path == subset / "images/val/uav1_v_0000001.jpg"
     assert first.categories.tolist() == [4] and first.track_ids.tolist() == [1]
@@ -87,7 +87,7 @@ def test_read_split_reads_the_subset_frames_through_the_rule(dirs: tuple[Path, P
 
 
 def test_clips_read_every_raw_frame(dirs: tuple[Path, Path]) -> None:
-    images = visdrone_vid.read_split(*dirs, "val", clips=True)
+    images = raw_vid.read_split(*dirs, "val", clips=True)
     assert [im.frame for im in images] == list(range(1, 23))
     assert images[0].path.parent.name == "uav1_v"
 
@@ -123,7 +123,7 @@ def test_auto_labels_keep_every_tracked_box_outside_the_rule_and_convert_like_in
 def test_predictions_go_through_the_rule() -> None:
     image = dataclasses.replace(_image("a", []), ignored=np.array([[0, 0, 50, 100]]))
     rows = np.array([[0, 0, 10, 10, 0.9, 0], [60, 0, 70, 10, 0.8, 1]], np.float32)
-    assert visdrone_vid.drop_all_ignored({"a": rows}, [image])["a"].tolist() == [rows[1].tolist()]
+    assert raw_vid.drop_all_ignored({"a": rows}, [image])["a"].tolist() == [rows[1].tolist()]
 
 
 def test_slice_grid_matches_sahi() -> None:
@@ -282,9 +282,9 @@ def _image(
     track_ids: list[int] | None = None,
     sequence: str = "s",
     frame: int = 1,
-) -> visdrone_vid.Image:
+) -> raw_vid.Image:
     n = len(categories)
-    return visdrone_vid.Image(
+    return raw_vid.Image(
         name,
         Path(name),
         100,
@@ -467,7 +467,7 @@ def test_box_iou_keeps_its_shape_when_empty() -> None:
     assert tracks.box_iou(a, np.zeros((0, 4))).shape == (1, 0)
 
 
-def _frames(tmp_path: Path, clips: int, n: int) -> list[visdrone_vid.Image]:
+def _frames(tmp_path: Path, clips: int, n: int) -> list[raw_vid.Image]:
     images = []
     for q in range(clips):
         for i in range(n):
@@ -662,50 +662,3 @@ def test_prune_keeps_seed_frames_and_the_last_window() -> None:
     assert sorted(out["non_cond_frame_outputs"]) == list(range(30 - tracks.KEEP_FRAMES, 31))
     assert "high_res_masks" not in out["non_cond_frame_outputs"][30]
     assert list(out["cond_frame_outputs"]) == [0] and session.processed_frames == {}
-
-
-def test_mot_files_split_by_class_and_number_frames_per_sequence() -> None:
-    images = [
-        _image("a1", [1, 4], [[0, 0, 10, 10], [50, 50, 10, 10]], [7, 8], "a"),
-        _image("b1", [4], [[5, 5, 10, 10]], [9], "b"),
-    ]
-    tracked = [np.array([[0, 0, 10, 10, 0.9, 1, 3]]), np.zeros((0, 7))]
-    lines, seq_info = track_scores.mot_files(images, tracked)
-    assert seq_info == {"a": 1, "b": 1}
-    assert lines[0, "gt", "a"] == ["1,7,0.0,0.0,10.0,10.0,1,1,1"]
-    assert lines[1, "gt", "b"] == ["1,9,5.0,5.0,10.0,10.0,1,1,1"]
-    assert lines[1, "trk", "a"] == ["1,3,0.0,0.0,10.0,10.0,0.9,-1,-1,-1"]
-
-
-def _tracks_from_gt(images: list[visdrone_vid.Image]) -> list[np.ndarray]:
-    return [
-        np.column_stack(
-            [
-                im.boxes[:, :2],
-                im.boxes[:, :2] + im.boxes[:, 2:],
-                np.ones(len(im.boxes)),
-                visdrone_vid.merged(im.categories),
-                im.track_ids,
-            ]
-        )
-        for im in images
-    ]
-
-
-def test_trackeval_scores_perfect_tracks_and_counts_id_switches() -> None:
-    pytest.importorskip("trackeval")
-    images = [
-        _image(f"a{f}", [1, 4], [[f, 0, 10, 10], [50, 50 + f, 10, 10]], [1, 2], "a")
-        for f in range(4)
-    ]
-    perfect = track_scores.readings(images, _tracks_from_gt(images))
-    assert perfect["track/HOTA"] == pytest.approx(1.0) and perfect["track/IDSW"] == 0
-    assert perfect["track/two-three-wheeler/HOTA"] == 0  # absent here, so det-averaging matters
-    assert {"track/DetA", "track/AssA", "track/IDF1"} <= perfect.keys()
-
-    switched = _tracks_from_gt(images)
-    for rows in switched[2:]:
-        rows[:, 6] += 10
-    out = track_scores.readings(images, switched)
-    assert out["track/IDSW"] == 2 and out["track/DetA"] == pytest.approx(1.0)
-    assert out["track/HOTA"] < 1

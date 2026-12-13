@@ -17,6 +17,7 @@ from mlops_cv.config.settings import (
     AutolabelTracker,
     BoxFilter,
 )
+from mlops_cv.data import visdrone_vid as raw_vid
 from mlops_cv.data.convert_visdrone_vid import (
     convert_sequence_text,
 )
@@ -73,7 +74,7 @@ def test_tracker_args_are_ultralytics_yaml_under_overrides_and_the_floor() -> No
 
 def test_a_default_tracked_trial_reproduces_the_production_labeler(tmp_path: Path) -> None:
     pytest.importorskip("lap")
-    from mlops_cv.tuning.autolabel_visdrone_vid import label_eval, visdrone_vid
+    from mlops_cv.tuning.autolabel_visdrone_vid import label_eval
 
     rng = np.random.default_rng(0)
     start = rng.uniform(0, 60, (4, 2))
@@ -83,9 +84,7 @@ def test_a_default_tracked_trial_reproduces_the_production_labeler(tmp_path: Pat
         Image.new("RGB", (100, 100)).save(path)
         none = np.zeros((0, 4))
         images.append(
-            visdrone_vid.Image(
-                path.name, path, 100, 100, none, none[:, 0], none[:, 0], none, "s", frame
-            )
+            raw_vid.Image(path.name, path, 100, 100, none, none[:, 0], none[:, 0], none, "s", frame)
         )
         xy = start + 2 * frame  # four boxes drifting, scored either side of the floor
         rows = np.column_stack([xy, xy + 20, rng.uniform(0.1, 0.9, 4), np.ones(4)])

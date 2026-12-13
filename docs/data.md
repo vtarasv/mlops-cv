@@ -77,6 +77,16 @@ VisDrone marks crowded / low-resolution areas as **ignored regions** (`category 
 detections there are neither rewarded nor penalized during the official evaluation. This converter
 **drops** those boxes (it does not paint the pixels out).
 
+## Full-rate sequences with track ids
+
+The subset keeps every n-th frame and no track ids. Tracking needs both, so
+`data.visdrone_vid` reads them back from the raw annotations: `read_sequence` returns every frame
+of one sequence as an `Image` (boxes, raw categories, `target_id` track ids, ignored regions), and
+`read_split(raw_dir, subset_dir, split, clips=True)` does it for every sequence of a split, ground
+truth already through VisDrone's ignored-region rule (`outside_ignored`, a port of the toolkit's
+`dropObjectsInIgr.m`: a box goes when at least half its area lies in the regions' union).
+`drop_ignored` applies the same rule to predicted rows.
+
 ## Building the subset
 
 ```bash

@@ -75,6 +75,23 @@ def variant_device_prefix(variant: str, device_label: str) -> str:
     return metric_key(metric_key(variant_prefix(variant), "device"), device_label)
 
 
+def variant_device_tracking_prefix(variant: str, device_label: str) -> str:
+    """Where on-device tracking readings live: ``optimize/<variant>/device/<label>/tracking``."""
+    return metric_key(variant_device_prefix(variant, device_label), "tracking")
+
+
+# Under the tracking prefix: frames turned into tracks per second, and time-to-track statistics.
+FRAME_TO_TRACKS_RATE = "frame_to_tracks_per_s"
+TIME_TO_TRACK = "time_to_track"
+# The timed stages from a decoded frame to its tracks.
+TRACKING_STAGES = ("preprocess", "inference", "nms", "tracker")
+
+
+def stage_latency_key(variant: str, device_label: str, stage: str, stat: str) -> str:
+    """One stage's timing beside the device's latency: ``.../latency/<stage>/<stat>_ms``."""
+    return metric_key(variant_device_latency_prefix(variant, device_label), f"{stage}/{stat}_ms")
+
+
 def variant_speed_prefix(variant: str) -> str:
     """Where a variant's per-stage breakdown lives: ``optimize/<variant>/speed``."""
     return metric_key(variant_prefix(variant), "speed")

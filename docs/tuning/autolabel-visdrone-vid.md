@@ -397,7 +397,7 @@ only by 0.5 HOTA. ByteTrack (no camera-motion compensation) is the baseline and 
 rows the association ceiling; neither selects.
 
 ```bash
-uv run --env-file .env --with trackeval==1.3.0 python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
+uv run --env-file .env python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
   configs/tuning/autolabel-visdrone-vid/box-trackers.yaml --split train
 ```
 
@@ -449,7 +449,7 @@ starting cost gate of TrackTrack's iterative assignment (lowered by `reduce_step
 IoU gate.
 
 ```bash
-uv run --env-file .env --with trackeval==1.3.0 python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
+uv run --env-file .env python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
   configs/tuning/autolabel-visdrone-vid/tracker-settings.yaml --split train
 ```
 
@@ -487,7 +487,7 @@ floor. The first trial stores GDINO-B's pass over the val clips (11 min of GPU);
 **Why:** val checks that the ranking holds on new footage.
 
 ```bash
-uv run --env-file .env --with trackeval==1.3.0 python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
+uv run --env-file .env python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
   configs/tuning/autolabel-visdrone-vid/tracker-val.yaml --split val
 ```
 
@@ -534,9 +534,9 @@ at once. Each is capped (`max_objects`) at the most live tracks that fit there: 
 TrackTrack, or by being faster at a HOTA within 0.5.
 
 ```bash
-uv run --env-file .env --with trackeval==1.3.0 --with timm==1.0.30 python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
+uv run --env-file .env --with timm==1.0.30 python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
   configs/tuning/autolabel-visdrone-vid/video-trackers.yaml --split val
-PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True uv run --env-file .env --with trackeval==1.3.0 python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
+PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True uv run --env-file .env python -m mlops_cv.tuning.autolabel_visdrone_vid.label_eval \
   configs/tuning/autolabel-visdrone-vid/video-trackers-sam.yaml --split val
 ```
 

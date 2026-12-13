@@ -8,9 +8,10 @@ names and payloads only through here.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from enum import IntEnum
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from mlops_cv.tracking.metric_keys import OPTIMIZE_PREFIX
 
@@ -91,6 +92,15 @@ class TrackingTimings(BaseModel):
     thermal: list[ThermalSample]
 
 
+class Level(IntEnum):
+    """The degradation level, recorded per shown frame and shown on the status line."""
+
+    NORMAL = 0
+    REDUCED_DETECTOR = 1  # the fallback line
+    TRACKING_DOWN = 2
+    CAMERA_LOST = 3
+
+
 class ShownFrame(BaseModel):
     """One frame the operator was shown, with the tracks drawn into it: one record line."""
 
@@ -100,7 +110,7 @@ class ShownFrame(BaseModel):
     drawn_arrival_s: float | None = None
     tracks: list[list[float]] = []  # the drawn x1 y1 x2 y2 conf cls track_id rows
     line: str | None = None  # the model line that made the drawn tracks, e.g. yolo26n@640
-    level: int = Field(ge=0, le=3)  # the degradation level, L0 normal to L3 camera lost
+    level: Level
 
 
 def shown_line(frame: ShownFrame) -> str:

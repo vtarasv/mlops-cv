@@ -164,7 +164,7 @@ always on the newest frame, draws the tracks into the video and serves the opera
 | Core | Process | Runs |
 |---|---|---|
 | 0 (`EDGE__VIDEO_CORES`) | video, OpenCV 1 thread | `rpicam-vid` (`--mode 1920:1080:10 --flush`, 1280×720 I420 at 30 fps), the frame source, the newest-frame slot write, the overlay, `ffmpeg`, the operator page |
-| 1–3 (`EDGE__TRACKING_CORES`) | tracking, spawned and respawned (1 s) by the video process | ncnn (3 threads, set before load) and OpenCV (3) on the newest frame, then the tracker |
+| 1–3 (`EDGE__TRACKING_CORES`) | tracking, spawned and respawned (1 s) by the video process | ncnn (3 threads, set before load; both lines' models) and OpenCV (3) on the newest frame, then the tracker |
 
 MediaMTX is its own unit, also on core 0.
 
@@ -178,6 +178,7 @@ flowchart LR
   end
   video -->|newest-frame slot| tracking["cores 1–3: tracking process<br/>ncnn → ByteTrack"]
   tracking -->|tracks, pipe| draw
+  video -.->|line to run| tracking
   ffmpeg -->|MPEG-TS, Unix socket| mediamtx["MediaMTX<br/>WHEP :8889/view/whep"]
   mediamtx -->|WebRTC| browser["operator's browser"]
   page -->|page + status| browser
@@ -206,9 +207,35 @@ read, 0 dropped, 13.6 tracks/s (inference about 68 ms), core 0 at 16 %, cores 1�
 91–94 %. A killed tracking process is tracking again 2.4 s later (1 s wait, then spawn and model
 load); the read rate doesn't move.
 
-The model lives at `/data/models/<model>-<imgsz>/ncnn-fp16-<imgsz>_ncnn_model`. Stop
+Each line's model lives at `/data/models/<model>-<imgsz>/ncnn-fp16-<imgsz>_ncnn_model`; the
+ladder needs both lines' (`--pull-only`). Stop
 `mlops-cv-edge` before a manual run: the camera, the page's port and MediaMTX's socket take one
 user each.
+
+## Degradation ladder
+
+The live application steps down a level when compute or the camera fails and back up by itself
+([ADR-002](projects/edge-tracking/adr/0002-boxes-drawn-into-frames.md), failure table in
+[the architecture document](projects/edge-tracking/ARCHITECTURE.md)). The level is on the
+status line, in the shown record and in a journal line at each change. The highest level that
+holds is shown:
+
+| Level | Down when | What runs | Back when |
+|---|---|---|---|
+| L1 reduced detector | the served line below 5 Hz for 3 s | the fallback line's champion, same tracker (ids kept) | the fallback's rate ÷ 4.3 predicts ≥ 7 Hz on the served line for 10 s |
+| L2 tracking down | the tracking process exits | video without boxes; respawn after 1 s (fresh tracker) | its first tracks |
+| L3 camera lost | `rpicam-vid` exits or sends no frame for 0.5 s | a generated "CAMERA LOST" frame at 30 fps into the encoder; `rpicam-vid` restarted at once, then every 2 s | the first real frame |
+
+A rate is 1000 ÷ one track set's frame-to-tracks ms (preprocess to tracker, not the wait for a
+frame), so it follows load on cores 1–3, not the source's fps. 5 Hz keeps detection age p95 near
+400 ms (A); 4.3 is n640's frame time over n320's on the bench (A, to be checked under load). The
+5–7 Hz gap is the hysteresis. Temperature is logged and shown, never a trigger. The line the
+tracking process runs is chosen through a shared value it reads before each frame; a set in
+flight at a switch is rated as its own line's. L3 covers a camera lost after the first frame: no
+first frame is still a startup error.
+
+`EDGE__LADDER__ON=false` turns L1 and L3 off, to measure the ladder off against on: only the served line loads, and a
+lost camera ends the run (exit 1, systemd restarts). The thresholds are `EDGE__LADDER__*`.
 
 ## Operator page
 

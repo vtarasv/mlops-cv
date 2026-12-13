@@ -183,3 +183,10 @@ def test_an_encoder_that_cannot_start_is_logged_and_retried(tmp_path, caplog) ->
     with caplog.at_level("ERROR"):
         assert encoder.write(np.zeros(3, np.uint8)) is False
     assert "no-ffmpeg" in caplog.text and encoder.proc is None
+
+
+def test_the_lost_frame_is_a_whole_i420_frame_with_text() -> None:
+    frame = video.lost_frame((128, 64))
+    assert frame.shape == (96, 128) and frame.dtype == np.uint8
+    luma = frame[:64]
+    assert luma.min() < 60 and luma.max() > 200  # white text on dark grey

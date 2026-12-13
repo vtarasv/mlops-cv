@@ -76,6 +76,9 @@ Each deployment target's serving configuration names the model lines it serves, 
 | `EDGE__SERVED_LINE` | `yolo26n@640` | the edge device's line |
 | `EDGE__FALLBACK_LINE` | `yolo26n@320` | the line the edge device drops to under load |
 
+The edge's degradation ladder (`EDGE__LADDER__ON`, thresholds `EDGE__LADDER__*`) switches
+between the two lines at run time: [edge.md](edge.md#degradation-ladder).
+
 `Settings.lines(target)` lists them, served line first. `make train TARGET=…` trains the served
 line unless `--model`/`--imgsz` say otherwise, and the CT DAG trains and gates every listed line
 against its own champion. Changing a line is a setting and a restart, never a promotion: a

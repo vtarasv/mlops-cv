@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 import time
 
+import numpy as np
 import pytest
 
 from mlops_cv.config.settings import EdgeSettings
@@ -56,6 +57,74 @@ def test_the_camera_yields_numbered_frames_stamped_on_arrival() -> None:
 def test_a_camera_that_delivers_no_frame_fails_startup() -> None:
     with pytest.raises(StartupError, match="systemctl stop mlops-cv-edge.*rpicam-hello"):
         next(sources.camera(fake_camera(0), SIZE))
+
+
+def restarting_camera(counter, plan: list[tuple[int, bool]]) -> list[str]:
+    """Its n-th start writes ``plan[n]``'s frames filled with n, then stalls or exits."""
+    code = f"""
+import pathlib, sys, time
+p = pathlib.Path({str(counter)!r})
+n = int(p.read_text()) if p.exists() else 0
+p.write_text(str(n + 1))
+frames, stall = {plan!r}[min(n, {len(plan) - 1})]
+for _ in range(frames):
+    sys.stdout.buffer.write(bytes([n]) * {48 * 64})
+    sys.stdout.buffer.flush()
+if stall:
+    time.sleep(60)
+"""
+    return [sys.executable, "-c", code]
+
+
+LOST = np.full(SHAPE, 7, np.uint8)
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """The lost-camera timings shrunk: lost after 0.2 s without a frame, restarted every 0.5 s."""
+    monkeypatch.setattr(sources, "LOST_S", 0.2)
+    monkeypatch.setattr(sources, "RESTART_S", 0.5)
+
+
+def until_real(frames, after: int) -> list:
+    """Frames up to the first real one after index ``after``."""
+    got = []
+    for frame in frames:
+        got.append(frame)
+        if frame.index > after and not frame.lost:
+            return got
+    raise AssertionError
+
+
+def test_a_stalled_camera_shows_lost_frames_until_a_restart_sends_one(quick, tmp_path) -> None:
+    command = restarting_camera(tmp_path / "starts", [(2, True), (5, True)])
+    frames = sources.camera(command, SIZE, lost=LOST, fps=50)
+    try:
+        got = until_real(frames, 1)
+    finally:
+        frames.close()
+    real, lost, back = got[:2], got[2:-1], got[-1]
+    assert [f.lost for f in real] == [False, False] and not back.lost
+    assert all(f.lost and f.i420 is LOST for f in lost) and lost
+    assert lost[0].arrival - real[-1].arrival == pytest.approx(0.2, abs=0.05)
+    assert all(0.01 <= b.arrival - a.arrival <= 0.04 for a, b in zip(lost, lost[1:], strict=False))
+    assert (back.i420 == 1).all()  # the second start's frame
+    assert [f.index for f in got] == list(range(len(got)))  # one count across restarts
+    assert [f.name for f in got] == [str(f.index) for f in got]
+
+
+def test_a_camera_that_exits_is_lost_at_once_and_restarted_every_period(quick, tmp_path) -> None:
+    command = restarting_camera(tmp_path / "starts", [(1, False), (0, False), (5, True)])
+    frames = sources.camera(command, SIZE, lost=LOST, fps=50)
+    try:
+        got = until_real(frames, 0)
+    finally:
+        frames.close()
+    first, lost, back = got[0], got[1:-1], got[-1]
+    assert lost[0].arrival - first.arrival < 0.1
+    assert back.arrival - lost[0].arrival >= 0.5  # the second start sent nothing
+    assert (back.i420 == 2).all()
+    assert (tmp_path / "starts").read_text() == "3"
 
 
 def write_replay(replay_dir, n: int, fps: float) -> None:

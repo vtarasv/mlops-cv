@@ -1,0 +1,5 @@
+# meta-raspberrypi's sdimage-raspberrypi.wks on a GPT table: systemd-repart skips MBR disks.
+# Root is typed root-arm64, so repart's linux-generic /data definition never matches it.
+part /boot --source bootimg-partition --ondisk mmcblk0 --fstype=vfat --label boot --align 4096 --size 100 --part-type EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+part / --source rootfs --ondisk mmcblk0 --fstype=ext4 --label root --align 4096 --part-type B921B045-1DF0-41C3-AF44-4C6F280D3FAE
+bootloader --ptable gpt

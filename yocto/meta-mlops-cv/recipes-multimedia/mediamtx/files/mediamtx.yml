@@ -1,0 +1,11 @@
+# Only WebRTC (WHEP, :8889) is served; omitted keys keep MediaMTX's defaults (api, metrics off).
+rtsp: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+
+paths:
+  # The edge application's encoder writes MPEG-TS into this socket; read it at /view/whep.
+  view:
+    source: unix+mpegts:///run/mediamtx/view.sock

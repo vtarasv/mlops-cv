@@ -18,9 +18,12 @@ Yocto build), your user and host on the stock Raspberry Pi OS.
 
 Once per card. Pick the OS:
 
-- **Edge image** (this repo's Yocto build): the runtime and the camera stack are in the image.
-  Build and flash it: [yocto/README.md](../yocto/README.md). The edge image is Python 3.14
-  with the runtime packages above plus `rpicam-vid`; no pip, torch or git. Its rootfs is about 407 MiB (327 packages).
+- **Edge image** (this repo's Yocto build): the runtime, the tracking stack (`trackers`, MediaMTX,
+  `ffmpeg`) and the camera stack are in the image. Build and flash it:
+  [yocto/README.md](../yocto/README.md). The edge image is Python 3.14 with the runtime packages
+  above plus `rpicam-vid`; no pip, torch or git. Its rootfs holds about 591 MiB (350 packages) in
+  a 1 GiB partition. The first boot formats the rest of the card as `/data`, where the code,
+  `.env`, models and frames live.
 
 - **Raspberry Pi OS:** install the camera apps and a venv of the lock's `edge` group. On the desktop:
 
@@ -40,13 +43,18 @@ Once per card. Pick the OS:
   The file pins the lock's OpenCV, which byte-exact preprocessing needs (`pip install ncnn` alone
   pulls any `opencv-python`). The venv is about 340 MB. Re-run both steps after a relock.
 
-Then copy the code and the test-split frames from the desktop. Copy the code again after every
-change; a reflash wipes both.
+Then copy the code and the test-split frames from the desktop into `<dir>`:
+`/data/mlops-cv` on the edge image, `~/mlops-cv` on Raspberry Pi OS. Copy the code again after
+every change; a reflash wipes all of it.
 
 ```bash
-rsync -a --delete src <pi>:mlops-cv/
-cd <subset-dir> && rsync -a --relative images/test <pi>:subset/   # the desktop's DATA__SUBSET_DIR
+rsync -a --delete src <pi>:<dir>/
+cd <subset-dir> && rsync -a --relative images/test <pi>:<dir>/subset/   # the desktop's DATA__SUBSET_DIR
 ```
+
+On the edge image, `mlops-cv-edge.service` starts the tracking view from `/data/mlops-cv` once
+the code is there; stop it before a measurement
+([yocto/README.md](../yocto/README.md#data-and-the-edge-service)).
 
 ## Every session
 
@@ -54,9 +62,9 @@ On the desktop, `make mlflow-up`. On the Pi:
 
 ```bash
 source ~/.venvs/mlops-cv/bin/activate                          # Raspberry Pi OS only
-export PYTHONPATH=~/mlops-cv/src
+cd <dir> && export PYTHONPATH=$PWD/src
 export MLFLOW__TRACKING_URI=http://${SSH_CONNECTION%% *}:5000  # the desktop, over ssh
-export DATA__SUBSET_DIR=~/subset
+export DATA__SUBSET_DIR=$PWD/subset
 ```
 
 ## Benchmark and gate a model

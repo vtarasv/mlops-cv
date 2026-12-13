@@ -19,6 +19,7 @@ from typing import Any
 
 from mlops_cv.config import get_settings
 from mlops_cv.data.subset import IMAGES_DIRNAME
+from mlops_cv.optimize.variants import SERVER
 from mlops_cv.orchestration.handoff import best_weights_uri
 from mlops_cv.startup import exits_on_startup_error
 from mlops_cv.training.train import TRIAL_SPLIT
@@ -104,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, knobs in trials.items():
         if name not in failed:
             _record_latency(
-                mlflow, name, knobs.get("imgsz", settings.serving.served_line.imgsz), since_ms
+                mlflow, name, knobs.get("imgsz", settings.served_line(SERVER).imgsz), since_ms
             )
 
     if failed:

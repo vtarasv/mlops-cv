@@ -79,7 +79,9 @@ Each deployment target's serving configuration names the model lines it serves, 
 `Settings.lines(target)` lists them, served line first. `make train TARGET=…` trains the served
 line unless `--model`/`--imgsz` say otherwise, and the CT DAG trains and gates every listed line
 against its own champion. Changing a line is a setting and a restart, never a promotion: a
-promotion only moves a line's champion.
+promotion only moves a line's champion. `make airflow-up` and `make serving-up` forward the three
+values from the root `.env` into their stacks. The edge's fallback line must differ from its
+served line. `TRAINING__IMGSZ` is gone: a line names its imgsz.
 
 ## Quick check
 

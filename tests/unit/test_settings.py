@@ -59,3 +59,26 @@ def test_a_line_without_imgsz_is_refused(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setenv("EDGE__FALLBACK_LINE", "yolo26n")
     with pytest.raises(ValidationError):
         load_settings(base_dir=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("EDGE__SERVED_LINE", "yolo26x@640"),
+        ("EDGE__SERVED_LINE", "yolo26n@0"),
+        ("EDGE__FALLBACK_LINE", "yolo26n@640"),
+    ],
+)
+def test_a_line_that_cannot_be_trained_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    """An unknown size, no imgsz, or a fallback equal to the served line (two CT chains, one id)."""
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValidationError):
+        load_settings(base_dir=tmp_path)
+
+
+def test_an_empty_line_keeps_the_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Compose forwards an unset line as an empty string."""
+    monkeypatch.setenv("EDGE__SERVED_LINE", "")
+    assert load_settings(base_dir=tmp_path).served_line("edge") == ModelLine("yolo26n", 640)

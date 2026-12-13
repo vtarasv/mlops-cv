@@ -65,8 +65,7 @@ class GateVerdict(_HandoffPayload):
 def train_cmd(
     target: str, model: str, imgsz: int | str, epochs: int | str, batch: int | str
 ) -> list[str]:
-    """Train-container argv for one model line (``model`` e.g. ``yolo26n``); replies
-    ``TrainHandoff``."""
+    """Train-container argv for one model line (e.g. ``yolo26n``, 640); replies ``TrainHandoff``."""
     return [
         "python",
         "-m",

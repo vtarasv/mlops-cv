@@ -25,7 +25,9 @@ def alias(line: ModelLine) -> str:
 
 def uri(settings: Settings, target: str) -> str:
     """``target``'s served-line champion as a registry ref: ``models:/<model>@<alias>``."""
-    return f"models:/{settings.mlflow.registered_model(target)}@{alias(settings.lines(target)[0])}"
+    return (
+        f"models:/{settings.mlflow.registered_model(target)}@{alias(settings.served_line(target))}"
+    )
 
 
 def resolve(
@@ -45,7 +47,7 @@ def resolve(
     from mlflow.exceptions import MlflowException
 
     name = settings.mlflow.registered_model(target)
-    line_alias = alias(line or settings.lines(target)[0])
+    line_alias = alias(line or settings.served_line(target))
     reg = client.registry(settings, injected=registry)
     try:
         if version:

@@ -205,7 +205,7 @@ def ct_dag(target: str) -> None:
             logger.info(report.summary())
             return report.summary()
 
-        def line_chain(model: str, imgsz: int) -> None:
+        def line_chain(validated: object, model: str, imgsz: int) -> None:
             """train -> evaluate -> gate -> optimize -> promote for one model line."""
             group = f"{model}-{imgsz}"
             with TaskGroup(group_id=group):
@@ -277,7 +277,7 @@ def ct_dag(target: str) -> None:
         profiled_choice >> [profile, validated]
         profile >> validated
         for line in get_settings().lines(target):
-            line_chain(line.model, line.imgsz)
+            line_chain(validated, line.model, line.imgsz)
 
     aerial_object_detection_ct()
 

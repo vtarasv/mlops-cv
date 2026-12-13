@@ -37,6 +37,11 @@ export HOST_AUTOLABEL_RUNS := $(abspath $(or $(shell sed -n 's/^AUTOLABEL__RUNS_
 export DOCKER_GID := $(shell getent group docker 2>/dev/null | cut -d: -f3)
 export HOST_USER := $(shell id -u):$(shell id -g)
 export HOST_USERNAME := $(shell id -un)
+# The serving configuration's lines, from the root .env unless the shell sets them; the Airflow
+# and serving stacks forward them (empty = the Settings default).
+export SERVING__SERVED_LINE ?= $(shell sed -n 's/^SERVING__SERVED_LINE=//p' .env 2>/dev/null)
+export EDGE__SERVED_LINE ?= $(shell sed -n 's/^EDGE__SERVED_LINE=//p' .env 2>/dev/null)
+export EDGE__FALLBACK_LINE ?= $(shell sed -n 's/^EDGE__FALLBACK_LINE=//p' .env 2>/dev/null)
 
 # Create the venv (from .python-version) and install all default groups.
 setup:

@@ -112,6 +112,7 @@ Every task is a thin wrapper over `mlops_cv` code — the DAG contains orchestra
    images; statistical flags are informational rows in the quality report.
 5. **`validate_data`** (in-process) — `validate_dataset(...)` fails fast on schema/value skew
    before any GPU time is spent.
+
 Steps 6–11 run once per model line the target's serving configuration names
 (`Settings.lines`: the server's served line; the edge's served and fallback lines), each in a
 task group named after the line (`yolo26n-640.train`, …) and gated against that line's own

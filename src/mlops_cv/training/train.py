@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from mlops_cv.config import Settings, get_settings
+from mlops_cv.config.settings import MODELS
 from mlops_cv.data.subset import dataset_yaml
 from mlops_cv.optimize.variants import SERVER, TARGETS
 from mlops_cv.orchestration.handoff import BEST_WEIGHTS_RELPATH, TrainHandoff
@@ -32,8 +33,6 @@ if TYPE_CHECKING:
     from mlflow import ActiveRun
 
 logger = logging.getLogger(__name__)
-
-MODELS = ("yolo26n", "yolo26s", "yolo26m")
 
 # A trial's final val and latency both read this split.
 TRIAL_SPLIT = "val"
@@ -138,7 +137,7 @@ def _register_model(run: ActiveRun, name: str) -> str:
 def parse_args(settings: Settings, argv: list[str] | None = None) -> argparse.Namespace:
     """The CLI's arguments, ``--model`` / ``--imgsz`` defaulting to the target's served line."""
     args = build_parser(settings).parse_args(argv)
-    served = settings.lines(args.target)[0]
+    served = settings.served_line(args.target)
     args.model = args.model or served.model
     args.imgsz = args.imgsz or served.imgsz
     return args

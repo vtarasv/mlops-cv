@@ -34,7 +34,7 @@ uv run python -m mlops_cv.evaluation --model runs:/<run_id>/weights/best.pt --ru
 A run trains for one **deployment target** (`--target server|edge`, default `server`), which
 picks the registered model (`aerial-object-detector-server` / `-edge`) and the default model
 line: the target's served line from its [serving configuration](config.md#serving-configuration)
-(server `yolo26m@1280`, edge `yolo26n@640`), with the shared recipe
+(server `yolo26m@1280`, edge `yolo26n@640`; changing it is a setting, never a promotion), with the shared recipe
 ([tuning](tuning/yolo26-visdrone-vid.md#final-recipe)). The model is evaluated, exported and served at the imgsz it
 trained at, read back from the run's `imgsz` param. CLI flags
 `--model --epochs --imgsz --batch --seed --device --no-amp` override those defaults. `--set key=value` (repeatable, YAML-parsed) passes any other `model.train()` argument,

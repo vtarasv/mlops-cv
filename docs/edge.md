@@ -126,6 +126,9 @@ alone, and a tracking error is only logged.
 Served line (n640 v3, `ncnn-fp16-640`, 4 threads) (M): HOTA 0.358, IDF1 0.420, 1,434 ID switches,
 14.13 frames/s, time-to-track p50 0.27 s and p95 5.74 s over the 57.6 % of objects ever tracked.
 
+The PyTorch baseline (`torch-fp32-<imgsz>`) and NCNN in true FP32 are measured with the
+harness in [tuning/edge-tracking.md](tuning/edge-tracking.md), onto the same record.
+
 **Another device:** run the bench with `--device-label <label>` and the gate with
 `DEVICE_LABEL=<label>`. The bench decides the label (default `pi5`) and the gate can't relabel, so a
 bench run without it overwrites the Pi 5's readings.

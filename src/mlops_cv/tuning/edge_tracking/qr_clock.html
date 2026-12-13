@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<!-- QR clock: the desktop's time as a QR, redrawn every display frame, beside the Pi's video.
+     ?whep=<WHEP URL> plays a WHEP stream; ?video=<URL> loops a video file instead. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>QR clock</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; }
+  body { display: flex; align-items: flex-start; }
+  #clock { flex: none; width: 400px; height: 400px; image-rendering: pixelated; }
+  #video { flex: 1; min-width: 0; height: 100vh; background: #000; object-fit: contain; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"
+        integrity="sha384-e9EFD6BGC90bkW9aDV5xbbBfzwN7G8YImHao2lfLVKV/hPB0E0go+H3I64h7oHtA"
+        crossorigin="anonymous"></script>
+</head>
+<body>
+<canvas id="clock"></canvas>
+<video id="video" autoplay muted playsinline loop></video>
+<script>
+  const QUIET = 4;  // modules of white around the code, as the QR spec asks
+  const canvas = document.getElementById('clock');
+  const ctx = canvas.getContext('2d');
+
+  function tick() {
+    const code = qrcode(1, 'M');  // version 1 holds 34 digits at M; big modules read best on camera
+    code.addData(String(Date.now()), 'Numeric');
+    code.make();
+    const n = code.getModuleCount();
+    canvas.width = canvas.height = n + 2 * QUIET;
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#000';
+    for (let r = 0; r < n; r++)
+      for (let c = 0; c < n; c++)
+        if (code.isDark(r, c)) ctx.fillRect(c + QUIET, r + QUIET, 1, 1);
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  async function playWhep(url) {
+    const pc = new RTCPeerConnection();
+    pc.addTransceiver('video', {direction: 'recvonly'});
+    pc.ontrack = (e) => { video.srcObject = new MediaStream([e.track]); };
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((done) => {  // non-trickle: send the offer with every candidate in it
+      if (pc.iceGatheringState === 'complete') return done();
+      pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && done();
+    });
+    const res = await fetch(url, {
+      method: 'POST', headers: {'Content-Type': 'application/sdp'}, body: pc.localDescription.sdp,
+    });
+    if (!res.ok) throw new Error(`WHEP ${res.status}: ${await res.text()}`);
+    await pc.setRemoteDescription({type: 'answer', sdp: await res.text()});
+  }
+
+  const video = document.getElementById('video');
+  const params = new URLSearchParams(location.search);
+  if (params.get('whep')) playWhep(params.get('whep'));
+  else if (params.get('video')) video.src = params.get('video');
+</script>
+</body>
+</html>

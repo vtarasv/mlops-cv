@@ -1,0 +1,7 @@
+# Session B, the PyTorch baseline in the /data torch venv: one pass per cell.
+warmup: {detector: torch, model_version: "5", minutes: 20}
+passes:
+  - {name: n320-torch, argv: [tuning.edge_tracking.bench, --detector, torch, --model-version, "2"]}
+  - {name: n640-torch, argv: [tuning.edge_tracking.bench, --detector, torch, --model-version, "3"]}
+  - {name: s320-torch, argv: [tuning.edge_tracking.bench, --detector, torch, --model-version, "4"]}
+  - {name: s640-torch, argv: [tuning.edge_tracking.bench, --detector, torch, --model-version, "5"]}

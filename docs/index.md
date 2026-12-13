@@ -31,6 +31,8 @@ page here as it lands.
   accuracy-vs-latency record.
 - [Edge device](edge.md) — Raspberry Pi 5: on-device mAP50-95 and latency, checked against the
   desktop's mAP50-95, per-device report, torch-free NCNN runtime, Pi setup, live camera view.
+- [Tuning: edge tracking on the Pi 5](tuning/edge-tracking.md) — the measurement harness: PyTorch
+  baseline venv on `/data`, NCNN true FP32, CPU hog, QR-clock glass-to-glass.
 - [Containers & Compose stacks](containers.md) — image inventory, the group-opt-in build
   pattern, stack topology, GPU policy.
 - [Serving](serving.md) — the HTTP detection service: champion's published ONNX graph on

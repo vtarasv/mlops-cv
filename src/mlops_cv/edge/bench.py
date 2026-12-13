@@ -103,10 +103,10 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     return p
 
 
-def installed_versions() -> dict[str, str]:
-    """The installed ``VERSIONED_PACKAGES``; an OpenCV build installs one of its two wheels."""
+def installed_versions(packages: tuple[str, ...] = VERSIONED_PACKAGES) -> dict[str, str]:
+    """The installed ``packages``; an OpenCV build installs one of its two wheels."""
     versions = {}
-    for pkg in VERSIONED_PACKAGES:
+    for pkg in packages:
         with contextlib.suppress(PackageNotFoundError):
             versions[pkg] = package_version(pkg)
     return versions

@@ -1,0 +1,19 @@
+[Unit]
+Description=mlops-cv edge tracking view
+# Skipped cleanly until the code is rsynced to /data/mlops-cv.
+RequiresMountsFor=/data
+ConditionPathExists=/data/mlops-cv
+Wants=mediamtx.service
+After=mediamtx.service network.target
+
+[Service]
+WorkingDirectory=/data/mlops-cv
+# No EnvironmentFile: settings read ./.env themselves, and systemd keeps inline # comments.
+Environment=PYTHONPATH=/data/mlops-cv/src
+ExecStart=/usr/bin/python3 -m mlops_cv.edge.track_view
+Restart=always
+# Stays under the start limit (5 in 10 s), so a crash loop keeps retrying.
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

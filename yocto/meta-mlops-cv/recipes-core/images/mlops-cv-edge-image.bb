@@ -32,6 +32,15 @@ IMAGE_INSTALL += " \
     python3-opentelemetry-semantic-conventions \
 "
 
+# Tracking view: the tracker stack, MediaMTX (WHEP), the ffmpeg CLI and the app's unit on /data.
+IMAGE_INSTALL += " \
+    python3-scipy python3-supervision python3-trackers mediamtx ffmpeg mlops-cv-edge \
+"
+
+# /data: systemd-repart adds an ext4 partition filling the card at first boot (a no-op after).
+WKS_FILE = "mlops-cv-edge.wks"
+IMAGE_INSTALL += "e2fsprogs-mke2fs"
+
 # Set in kas/local.yml (see kas/local.yml.example).
 python () {
     for var in ("MLOPS_CV_WIFI_SSID", "MLOPS_CV_WIFI_PSK", "MLOPS_CV_WIFI_COUNTRY", "MLOPS_CV_ROOT_PUBKEY"):
@@ -42,6 +51,12 @@ python () {
 ROOTFS_POSTPROCESS_COMMAND += "mlops_cv_rootfs_config"
 
 mlops_cv_rootfs_config () {
+    # No /data dir: systemd makes the mount point, and a failed mount then can't fill /.
+    install -d ${IMAGE_ROOTFS}${nonarch_libdir}/repart.d
+    printf '[Partition]\nType=linux-generic\nLabel=data\nFormat=ext4\n' \
+        > ${IMAGE_ROOTFS}${nonarch_libdir}/repart.d/50-data.conf
+    echo 'LABEL=data /data ext4 defaults,noatime,nofail 0 2' >> ${IMAGE_ROOTFS}${sysconfdir}/fstab
+
     install -d -m 0700 ${IMAGE_ROOTFS}/root/.ssh
     echo '${MLOPS_CV_ROOT_PUBKEY}' > ${IMAGE_ROOTFS}/root/.ssh/authorized_keys
     chmod 0600 ${IMAGE_ROOTFS}/root/.ssh/authorized_keys

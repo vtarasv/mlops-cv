@@ -8,6 +8,20 @@ pipeline ([docs/streaming.md](../docs/streaming.md#example-streaming-from-an-edg
 the code itself is rsynced. `kas/pi5.yml` pins the layers,
 `meta-mlops-cv/` holds the image and Python recipes.
 
+What `meta-mlops-cv/` adds on top of the layers:
+
+| Recipe | What |
+|---|---|
+| `python3-ncnn`, `python3-scipy` | upstream's prebuilt cp314 aarch64 wheels (`python3-wheel.inc` unzips them) |
+| `python3-supervision`, `python3-trackers`, `python3-pydeprecate` | the tracker stack, from their wheels |
+| `python3-mlflow-skinny`, `python3-pydantic-settings`, … | the rest of `mlops_cv.edge`'s runtime |
+| `mediamtx` | the release binary; serves only WebRTC (WHEP, :8889) and reads MPEG-TS from `/run/mediamtx/view.sock` (path `view`); its unit is pinned to core 0 |
+| `mlops-cv-edge` | `mlops-cv-edge.service`, which runs the tracking view from `/data` (below) |
+| `systemd_%.bbappend` | turns on `systemd-repart` (below) |
+
+The image also carries the `ffmpeg` CLI. `files/wic/mlops-cv-edge.wks` is meta-raspberrypi's card
+layout on a GPT table, which `systemd-repart` needs.
+
 ## Prerequisites
 
 - Docker (rootful) and [`kas-container`](https://github.com/siemens/kas/blob/5.5/kas-container)
@@ -62,3 +76,22 @@ sync && udisksctl power-off -b $CARD  # eject safely
 ssh-keygen -R raspberrypi5.local   # a reflash generates new host keys
 ssh root@raspberrypi5.local
 ```
+
+## /data and the edge service
+
+At first boot `systemd-repart` adds an ext4 partition labelled `data` that fills the rest of the
+card, and fstab mounts it at `/data` (a no-op on later boots). Code, `.env`, models and frames go
+to `/data/mlops-cv` ([docs/edge.md](../docs/edge.md#set-up-the-pi)).
+
+`mlops-cv-edge.service` is enabled. It runs `python3 -m mlops_cv.edge.track_view` from
+`/data/mlops-cv`, which reads its settings from `/data/mlops-cv/.env` like any checkout. It is
+skipped while `/data/mlops-cv` is missing and restarts every 3 s on exit, so a checkout without
+`track_view` loops until it lands. Stop it before a measurement session:
+
+```bash
+systemctl stop mlops-cv-edge
+journalctl -u mlops-cv-edge -u mediamtx -b   # its log and MediaMTX's
+```
+
+A reflash rewrites the whole partition table: `/data` comes back empty. Everything on it is
+rebuildable (rsync the code, pull the model, copy the frames).

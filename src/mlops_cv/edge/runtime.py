@@ -67,7 +67,7 @@ def decode(
 class NcnnDetector:
     """One NCNN export dir (``*.param`` + ``*.bin`` + ``metadata.yaml``) at ``imgsz``."""
 
-    def __init__(self, model_dir: Path, imgsz: int) -> None:
+    def __init__(self, model_dir: Path, imgsz: int, num_threads: int | None = None) -> None:
         import ncnn
 
         self.imgsz = imgsz
@@ -76,6 +76,8 @@ class NcnnDetector:
         self.net = ncnn.Net()  # type: ignore[attr-defined]
         # As ultralytics' backend: every other Option stays default, so fp16 numerics match.
         self.net.opt.use_vulkan_compute = False
+        if num_threads:  # before loading: ncnn's conv kernels keep the load-time count
+            self.net.opt.num_threads = num_threads
         param = next(model_dir.glob("*.param"))
         self.net.load_param(str(param))
         self.net.load_model(str(param.with_suffix(".bin")))

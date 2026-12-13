@@ -100,3 +100,21 @@ def test_a_frame_shown_without_boxes_names_no_drawn_frame() -> None:
 def test_a_level_off_the_ladder_is_refused() -> None:
     with pytest.raises(ValidationError):
         edge_record.ShownFrame(frame="12", arrival_s=1.0, level=4)
+
+
+# A tracking pass's timings: per-frame ms per stage in the tracks dump's frame order, 1 Hz thermals.
+GOLDEN_TIMINGS = (
+    '{"threads":4,"stages_ms":{"decode":[33.5,30.0],"tracker":[2.25,2.5]},'
+    '"thermal":[{"t_s":0.0,"temp_c":81.5,"arm_mhz":2400.0}]}'
+)
+
+
+def test_tracking_timings_are_pinned_and_round_trip() -> None:
+    assert edge_record.timings_path("pi5", "ncnn-fp16-640") == "edge/pi5/ncnn-fp16-640/timings.json"
+    timings = edge_record.TrackingTimings(
+        threads=4,
+        stages_ms={"decode": [33.5, 30.0], "tracker": [2.25, 2.5]},
+        thermal=[edge_record.ThermalSample(t_s=0, temp_c=81.5, arm_mhz=2400)],
+    )
+    assert timings.model_dump_json() == GOLDEN_TIMINGS
+    assert edge_record.TrackingTimings.model_validate_json(GOLDEN_TIMINGS) == timings

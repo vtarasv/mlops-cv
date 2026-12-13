@@ -5,6 +5,8 @@ What the Pi is for, none of it with torch or ultralytics:
 | To | Run |
 |---|---|
 | measure a model on the Pi and gate it | `edge.bench` on the Pi, then `make edge-gate` on the desktop |
+| measure tracking on the whole test split | `edge.bench --tracking` on the Pi |
+| make the replay files | `edge.replay` on the Pi |
 | watch the model on the camera | `edge.live_view` on the Pi, then open `http://<pi-host>:8090/` |
 | stream the camera into the desktop's streaming pipeline | `rpicam-vid` on the Pi, the producer on the desktop: [streaming.md](streaming.md#example-streaming-from-an-edge-devices-camera-raspberry-pi-5) |
 
@@ -43,13 +45,14 @@ Once per card. Pick the OS:
   The file pins the lock's OpenCV, which byte-exact preprocessing needs (`pip install ncnn` alone
   pulls any `opencv-python`). The venv is about 340 MB. Re-run both steps after a relock.
 
-Then copy the code and the test-split frames from the desktop into `<dir>`:
-`/data/mlops-cv` on the edge image, `~/mlops-cv` on Raspberry Pi OS. Copy the code again after
-every change; a reflash wipes all of it.
+Then copy the code, the test-split frames and, for tracking and replay, the raw test sequences
+(2.2 GB, 6,635 frames) from the desktop into `<dir>`: `/data/mlops-cv` on the edge image,
+`~/mlops-cv` on Raspberry Pi OS. Copy the code again after every change; a reflash wipes all of it.
 
 ```bash
 rsync -a --delete src <pi>:<dir>/
 cd <subset-dir> && rsync -a --relative images/test <pi>:<dir>/subset/   # the desktop's DATA__SUBSET_DIR
+cd <raw-dir> && rsync -a --relative VisDrone2019-VID-test-dev/sequences <pi>:<dir>/raw/   # DATA__RAW_DIR
 ```
 
 On the edge image, `mlops-cv-edge.service` starts the tracking view from `/data/mlops-cv` once
@@ -65,6 +68,7 @@ source ~/.venvs/mlops-cv/bin/activate                          # Raspberry Pi OS
 cd <dir> && export PYTHONPATH=$PWD/src
 export MLFLOW__TRACKING_URI=http://${SSH_CONNECTION%% *}:5000  # the desktop, over ssh
 export DATA__SUBSET_DIR=$PWD/subset
+export DATA__RAW_DIR=$PWD/raw
 ```
 
 ## Benchmark and gate a model
@@ -89,6 +93,19 @@ desktop's NCNN mAP50-95. It passes, and sets `optimize.measured.pi5` on the run,
 within 0.5 pt (`OPTIMIZE__DEVICE_TOLERANCE_PT`); otherwise it exits 1. The run gets an
 `edge/pi5.md` report.
 
+**Tracking mode** (`--tracking`, on the edge image; `--threads`, default 4, sets ncnn's threads
+before the model loads) adds a pass over every frame of the 17 test sequences after the detection
+dump. Each sequence is decoded into memory ahead of timing, in chunks of at most 1.2 GB; decode is
+timed but left out of the rate. Each frame then goes through the tracking stage
+(`edge/tracker.py`: BGR→RGB and letterbox, inference, NMS at the tracker's confidence floor,
+ByteTrack) with timestamp = frame index ÷ 30 fps (VisDrone-VID publishes no rate, (A)). One
+ByteTrack per merged class, fresh per sequence, no camera-motion compensation, thresholds from
+`EDGE__TRACKER__*`: activation 0.6, high 0.6, IoU 0.1, floor 0.25, 2 updates to confirm, lost
+after 1 s (M: chosen on val at 30 Hz). The run gets `edge/<label>/<variant>/tracks.json`, a
+`timings.json` (per-frame ms per stage, SoC temperature and ARM clock at 1 Hz), stage p50/p95/p99
+under `.../latency/<stage>/*` and the frame-to-tracks rate under `.../tracking/*`. Stop
+`mlops-cv-edge` first; nothing else heavy may run. n640 `ncnn-fp16-640` takes about 9 min.
+
 **Another device:** run the bench with `--device-label <label>` and the gate with
 `DEVICE_LABEL=<label>`. The bench decides the label (default `pi5`) and the gate can't relabel, so a
 bench run without it overwrites the Pi 5's readings.
@@ -96,6 +113,22 @@ bench run without it overwrites the Pi 5's readings.
 **Running again** replaces the readings: the bench clears the pass tag and overwrites the dumps,
 and the gate rescores every published variant. After a reflash or a package change, re-bench every
 variant (no `--variants`) before gating.
+
+## Replay files
+
+A test sequence replayed through the live application enters as the camera's frames do: one raw
+I420 file per sequence, 1280×720 (`EDGE__FRAME_SIZE`), frames back to back, in
+`EDGE__REPLAY_DIR` (`/data/replay`). Make them on the Pi from the raw sequences (about 9.2 GB for
+the split):
+
+```bash
+python3 -m mlops_cv.edge.replay
+```
+
+Each `<sequence>.yuv` has a `<sequence>.json` beside it (`edge.replay.ReplayFile`): fps (30, (A)),
+the frame file names in order, and the source size. Frames are resized, not letterboxed (every
+test sequence is 16:9), so ground truth maps into the replay frame by
+`x · width / source_width`, `y · height / source_height`.
 
 ## Live view
 
@@ -157,7 +190,7 @@ against the desktop's NCNN reading, not the training run's `test/*`.
 
 Tracking adds to the same record run, all built in `tracking/edge_record.py` and
 `tracking/metric_keys.py`: a tracks dump `edge/<label>/<variant>/tracks.json` (rows
-`[x1, y1, x2, y2, conf, cls, track_id]` per frame file name), the per-shown-frame record
+`[x1, y1, x2, y2, conf, cls, track_id]` per frame file name) with its `timings.json`, the per-shown-frame record
 `edge/<label>/shown/<name>.jsonl` (one `ShownFrame` per frame the operator saw: its arrival stamp,
 the frame whose tracks it drew and that frame's stamp, the tracks, the degradation level),
 tracking scores and the frame-to-tracks rate under `optimize/<variant>/device/<label>/tracking/*`,

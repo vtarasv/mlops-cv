@@ -24,6 +24,8 @@ BOX_COLS = slice(2, 6)  # left, top, width, height
 TRACK_COL = 1  # target_id
 # The toolkit drops a box when at least this share of its w*h lies inside the ignored regions.
 IGNORED_SHARE = 0.5
+# VID publishes no frame rate; every sequence is played at this one (configs/demo_clips.yaml too).
+FPS = 30.0
 
 
 @dataclass(frozen=True)
@@ -72,6 +74,11 @@ def read_sequence(
     return images
 
 
+def sequences_dir(raw_dir: Path, split: str) -> Path:
+    """The directory holding one raw split's sequences, one JPEG directory each."""
+    return raw_dir / raw_split_dir(split) / "sequences"
+
+
 def subset_frames(subset_dir: Path, split: str) -> dict[str, list[int]]:
     """``{sequence: frame indices}`` of one subset split, from its manifest."""
     with (subset_dir / MANIFEST_FILENAME).open(encoding="utf-8") as f:
@@ -93,7 +100,7 @@ def read_split(raw_dir: Path, subset_dir: Path, split: str, clips: bool = False)
     for seq, wanted in sorted(subset_frames(subset_dir, split).items()):
         frames = None if clips else wanted
         annotations = root / "annotations" / f"{seq}.txt"
-        for im in read_sequence(root / "sequences" / seq, annotations, frames):
+        for im in read_sequence(sequences_dir(raw_dir, split) / seq, annotations, frames):
             path = im.path if clips else subset_dir / image_relpath(split, Path(im.name).stem)
             images.append(scored(replace(im, path=path)))
     return images

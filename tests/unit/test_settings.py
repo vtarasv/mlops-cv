@@ -82,3 +82,31 @@ def test_an_empty_line_keeps_the_default(tmp_path: Path, monkeypatch: pytest.Mon
     """Compose forwards an unset line as an empty string."""
     monkeypatch.setenv("EDGE__SERVED_LINE", "")
     assert load_settings(base_dir=tmp_path).served_line("edge") == ModelLine("yolo26n", 640)
+
+
+def test_edge_tracker_and_frame_defaults(tmp_path: Path) -> None:
+    """The tracker as measured on VisDrone-VID (0.6 / 0.6 / 0.1, floor 0.25, 1 s); 1280 x 720."""
+    edge = load_settings(base_dir=tmp_path).edge
+    t = edge.tracker
+    assert (t.track_activation_threshold, t.high_conf_det_threshold, t.minimum_iou_threshold) == (
+        0.6,
+        0.6,
+        0.1,
+    )
+    assert (t.conf_floor, t.minimum_consecutive_frames, t.lost_track_s) == (0.25, 2, 1.0)
+    assert edge.frame_size == (1280, 720)
+    assert edge.replay_dir == Path("/data/replay")
+
+
+def test_edge_tracker_and_frame_override_from_os(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EDGE__TRACKER__CONF_FLOOR", "0.1")
+    monkeypatch.setenv("EDGE__FRAME_SIZE", "[640, 360]")
+    monkeypatch.setenv("EDGE__REPLAY_DIR", "/elsewhere")
+    edge = load_settings(base_dir=tmp_path).edge
+    assert (edge.tracker.conf_floor, edge.frame_size, edge.replay_dir) == (
+        0.1,
+        (640, 360),
+        Path("/elsewhere"),
+    )

@@ -82,7 +82,7 @@ class StubDetector:
 
     calls: list[dict] = []
 
-    def __init__(self, model_dir: Path, imgsz: int) -> None:
+    def __init__(self, model_dir: Path, imgsz: int, num_threads: int | None = None) -> None:
         assert imgsz == 640
 
     def predict(self, image: object, **kwargs: object) -> np.ndarray:
@@ -136,3 +136,99 @@ def test_installed_versions_skip_what_is_not_installed(pkg: str, monkeypatch) ->
     monkeypatch.setattr(bench, "package_version", version)
     assert pkg not in bench.installed_versions()
     assert len(bench.installed_versions()) == len(bench.VERSIONED_PACKAGES) - 1
+
+
+def test_parser_tracking_mode_is_off_by_default_at_four_threads() -> None:
+    args = build_parser(Settings()).parse_args([])
+    assert (args.tracking, args.threads) == (False, 4)
+
+
+class TrackingStub(StubDetector):
+    """Meets the tracking stage's detector protocol too: one box at the letterbox centre."""
+
+    imgsz = 64
+    threads: list[int | None] = []
+
+    def __init__(self, model_dir: Path, imgsz: int, num_threads: int | None = None) -> None:
+        TrackingStub.threads.append(num_threads)
+
+    def forward(self, tensor: np.ndarray) -> np.ndarray:
+        out = np.zeros((4 + 3, 1), np.float32)
+        out[:, 0] = [32, 32, 16, 16, 0.1, 0.9, 0.1]
+        return out
+
+
+def test_tracking_mode_dumps_tracks_stage_timings_and_thermals(
+    tmp_path, monkeypatch, fake_mlflow
+) -> None:
+    """A two-frame sequence: the track is confirmed on the second frame."""
+    import cv2
+
+    from mlops_cv.data.visdrone_vid import sequences_dir
+    from mlops_cv.tracking.metric_keys import (
+        FRAME_TO_TRACKS_RATE,
+        TRACKING_STAGES,
+        stage_latency_key,
+        variant_device_tracking_prefix,
+    )
+
+    pytest.importorskip("trackers")
+    subset = tmp_path / "subset" / "images" / "test"
+    subset.mkdir(parents=True)
+    (subset / "a.jpg").touch()
+    seq = sequences_dir(tmp_path / "raw", "test") / "uav0000009_03358_v"
+    seq.mkdir(parents=True)
+    for name in ("0000001.jpg", "0000002.jpg"):
+        cv2.imwrite(str(seq / name), np.zeros((32, 64, 3), np.uint8))
+    temp, clock = tmp_path / "temp", tmp_path / "clock"
+    temp.write_text("47500\n")
+    clock.write_text("2400000\n")
+    monkeypatch.setattr(bench, "TEMP", temp)
+    monkeypatch.setattr(bench, "ARM_CLOCK", clock)
+    mlflow = fake_mlflow
+    mlflow.registry.add_run("abc", {})
+    settings = Settings(data=DataSettings(subset_dir=tmp_path / "subset", raw_dir=tmp_path / "raw"))
+    monkeypatch.setattr(bench, "get_settings", lambda: settings)
+    monkeypatch.setattr(bench.client, "connect", lambda settings, experiment: mlflow)
+    monkeypatch.setattr(
+        bench.champion, "resolve", lambda s, v, target: SimpleNamespace(version="1", tags=TAGS)
+    )
+    monkeypatch.setattr(bench, "download", lambda uri: tmp_path)
+    monkeypatch.setattr(bench, "load_image", lambda path: path)
+    monkeypatch.setattr(bench, "NcnnDetector", TrackingStub)
+    TrackingStub.threads = []
+
+    assert bench.main(["--tracking", "--threads", "3"]) == 0
+
+    variant = "ncnn-fp16-640"
+    assert TrackingStub.threads == [3]
+    assert mlflow.dicts[edge_record.tracks_path("pi5", variant)] == {
+        "uav0000009_03358_v_0000001.jpg": [],
+        "uav0000009_03358_v_0000002.jpg": [[24.0, 8.0, 40.0, 24.0, 0.8999999761581421, 1.0, 1.0]],
+    }
+    timings = edge_record.TrackingTimings.model_validate(
+        mlflow.dicts[edge_record.timings_path("pi5", variant)]
+    )
+    assert timings.threads == 3
+    assert {s: len(ms) for s, ms in timings.stages_ms.items()} == dict.fromkeys(TRACKING_STAGES, 2)
+    assert (timings.thermal[0].temp_c, timings.thermal[0].arm_mhz) == (47.5, 2400.0)
+    for stage in TRACKING_STAGES:
+        assert stage_latency_key(variant, "pi5", stage, "p95") in mlflow.metrics
+    rate = mlflow.metrics[
+        f"{variant_device_tracking_prefix(variant, 'pi5')}/{FRAME_TO_TRACKS_RATE}"
+    ]
+    total_s = sum(sum(timings.stages_ms[s]) for s in TRACKING_STAGES[1:]) / 1000
+    assert rate == pytest.approx(2 / total_s)  # decode excluded
+
+
+def test_tracking_mode_refuses_missing_sequences_with_the_fix(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    subset = tmp_path / "images" / "test"
+    subset.mkdir(parents=True)
+    (subset / "a.jpg").touch()
+    settings = Settings(data=DataSettings(subset_dir=tmp_path, raw_dir=tmp_path / "raw"))
+    monkeypatch.setattr(bench, "get_settings", lambda: settings)
+    with caplog.at_level("ERROR"):
+        assert bench.main(["--tracking"]) == 2
+    assert "rsync" in caplog.text

@@ -1,0 +1,64 @@
+"""Replay files: a sequence as one raw I420 file at the camera's frame size, plus its record."""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+import pytest
+
+from mlops_cv.config import Settings
+from mlops_cv.config.settings import DataSettings, EdgeSettings
+from mlops_cv.data.visdrone_vid import sequences_dir
+from mlops_cv.edge import replay
+
+SEQ = "uav0000009_03358_v"
+# Two flat 16:9 frames: I420 keeps a flat colour, so the decoded frame is the source's.
+COLOURS = [(40, 120, 200), (200, 60, 10)]
+
+
+@pytest.fixture
+def raw(tmp_path):
+    seq = sequences_dir(tmp_path / "raw", "test") / SEQ
+    seq.mkdir(parents=True)
+    for i, bgr in enumerate(COLOURS, 1):
+        cv2.imwrite(str(seq / f"{i:07d}.jpg"), np.full((90, 160, 3), bgr, np.uint8))
+    return tmp_path / "raw"
+
+
+def test_a_sequence_becomes_one_i420_file_that_decodes_back_to_its_frames(raw, tmp_path) -> None:
+    out = tmp_path / "replay"
+    record = replay.convert(sequences_dir(raw, "test") / SEQ, out, (32, 18))
+
+    data = replay.yuv_path(out, SEQ).read_bytes()
+    assert len(data) == 2 * 32 * 18 * 3 // 2
+    frames = np.frombuffer(data, np.uint8).reshape(2, 18 * 3 // 2, 32)
+    for i420, bgr in zip(frames, COLOURS, strict=True):
+        decoded = cv2.cvtColor(i420, cv2.COLOR_YUV2BGR_I420)
+        assert np.abs(decoded.astype(int) - bgr).max() <= 3  # JPEG and YUV rounding
+    assert record == replay.ReplayFile.model_validate_json(replay.record_path(out, SEQ).read_text())
+    assert (record.width, record.height, record.source_width, record.source_height) == (
+        32,
+        18,
+        160,
+        90,
+    )
+    assert record.fps == 30.0
+    assert record.frames == [f"{SEQ}_0000001.jpg", f"{SEQ}_0000002.jpg"]
+
+
+def test_main_converts_every_test_sequence_into_the_replay_dir(raw, tmp_path, monkeypatch) -> None:
+    settings = Settings(
+        data=DataSettings(raw_dir=raw),
+        edge=EdgeSettings(replay_dir=tmp_path / "replay", frame_size=(32, 18)),
+    )
+    monkeypatch.setattr(replay, "get_settings", lambda: settings)
+    assert replay.main() == 0
+    assert replay.yuv_path(tmp_path / "replay", SEQ).stat().st_size == 2 * 32 * 18 * 3 // 2
+
+
+def test_main_refuses_missing_sequences_with_the_fix(tmp_path, monkeypatch, caplog) -> None:
+    settings = Settings(data=DataSettings(raw_dir=tmp_path))
+    monkeypatch.setattr(replay, "get_settings", lambda: settings)
+    with caplog.at_level("ERROR"):
+        assert replay.main() == 2
+    assert "rsync" in caplog.text

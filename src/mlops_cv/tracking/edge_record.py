@@ -25,6 +25,11 @@ def tracks_path(label: str, variant: str) -> str:
     return f"edge/{label}/{variant}/tracks.json"
 
 
+def timings_path(label: str, variant: str) -> str:
+    """The run-artifact path of one variant's tracking-pass timings from one device."""
+    return f"edge/{label}/{variant}/timings.json"
+
+
 def shown_path(label: str, name: str) -> str:
     """The run-artifact path of one live run's per-shown-frame record (JSON lines)."""
     return f"edge/{label}/shown/{name}.jsonl"
@@ -48,6 +53,22 @@ def from_payload(payload: Mapping[str, list[list[float]]]) -> dict[str, np.ndarr
 def tracks_from_payload(payload: Mapping[str, list[list[float]]]) -> dict[str, np.ndarray]:
     """The tracks dump read back: ``{frame file name: (n, 7) x1 y1 x2 y2 conf cls track_id}``."""
     return {name: np.asarray(rows, np.float32).reshape(-1, 7) for name, rows in payload.items()}
+
+
+class ThermalSample(BaseModel):
+    """One 1 Hz reading during a tracking pass."""
+
+    t_s: float  # since the pass started
+    temp_c: float  # SoC
+    arm_mhz: float
+
+
+class TrackingTimings(BaseModel):
+    """One tracking pass: per-frame ms per stage, in the tracks dump's frame order, and thermals."""
+
+    threads: int
+    stages_ms: dict[str, list[float]]
+    thermal: list[ThermalSample]
 
 
 class ShownFrame(BaseModel):

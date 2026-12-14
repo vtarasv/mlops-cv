@@ -35,7 +35,16 @@ def test_the_overlay_boxes_each_track_in_its_class_colour_and_labels_it() -> Non
     edge = bgr[40:50, 20:22].reshape(-1, 3).astype(int).mean(axis=0)
     assert np.abs(edge - video.COLORS[1]).max() < 40
     assert np.abs(bgr[44:50, 50:70].astype(int) - GREY).max() <= 2  # inside: untouched
-    assert np.abs(bgr[18:26, 20:60].astype(int) - GREY).max() > 60  # the label above the box
+    strip = bgr[10:28, 22:60].reshape(-1, 3).astype(int)  # the label above the box
+    in_colour = (np.abs(strip - video.COLORS[1]).max(axis=1) < 40).mean()
+    in_black = (strip.max(axis=1) < 50).mean()
+    assert in_colour > 0.4 and in_black > 0.1  # black text on a filled strip
+
+
+def test_a_box_at_the_top_edge_keeps_its_label_in_the_frame() -> None:
+    rows = np.array([[20, 0, 100, 60, 0.9, 1, 7]], np.float32)
+    bgr = cv2.cvtColor(video.overlay(grey_i420(), rows), cv2.COLOR_YUV2BGR_I420)
+    assert (bgr[2:18, 22:60].max(axis=2) < 50).any()  # black text inside the box's top
 
 
 def test_no_tracks_leave_the_frame_as_it_came() -> None:

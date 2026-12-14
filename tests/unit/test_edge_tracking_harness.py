@@ -79,6 +79,13 @@ def test_readings_outside_the_window_are_dropped_and_counted(tmp_path: Path) -> 
     assert result["read_rate"] == 0.5 and result["repeat"]
 
 
+def test_half_the_hold_comes_off_each_reading(tmp_path: Path) -> None:
+    t = 1797176717000
+    write_capture(tmp_path, [(t, t - 150), (t, t - 200)])
+    (tmp_path / "layout.json").write_text(json.dumps({**LAYOUT, "hold_ms": 50}))
+    assert qr_clock.analyse(tmp_path)["glass_to_glass_ms"] == [125, 175]
+
+
 def test_a_capture_at_80_percent_readable_stands(tmp_path: Path, caplog) -> None:
     t = 1797176717000
     write_capture(tmp_path, [(t, t - 100)] * 4 + [(t, None)])

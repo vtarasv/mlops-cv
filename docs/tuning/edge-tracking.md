@@ -272,10 +272,17 @@ processes, which inherit the pinning. Raise the count until n640 falls below the
 
 ## QR clock
 
-The page `qr_clock.html` draws the desktop's time (ms) as a QR every display frame, beside the
-Pi's WHEP video. The Pi's camera films the monitor. In one screenshot, the clock QR is now and the
-newest QR inside the video is when the camera saw the clock, so their difference is glass-to-glass.
-No clock sync is needed, the screenshot's own delay cancels, and the monitor's lag counts once.
+The page `qr_clock.html` shows the desktop's time (ms) as two QRs beside the Pi's WHEP video. The
+small clock QR, top left, is redrawn every display frame. The large target QR, bottom left, holds
+each time for `--hold` ms (default 50), and the Pi's camera films it alone. In one screenshot, the
+clock QR is now and the newest QR inside the video is when the camera saw the target, so their
+difference, less half the hold, is glass-to-glass (±25 ms each). No clock sync is needed, the
+screenshot's own delay cancels, and the monitor's lag counts once.
+
+The hold is measured. An unheld QR changes several times within one camera exposure, which blends
+its modules grey: 0 of 8 screenshots read. Held 50 ms at error correction M, 82 % read: the frames
+whose exposure spans a change still blend. Error correction H decodes those as one of the two
+times: 92 % read (30-s checks, camera at about 50 cm).
 The video also holds older copies of itself, so the newest QR is taken. The QR library is
 qrcode-generator 2.0.4, from jsDelivr with an integrity hash.
 

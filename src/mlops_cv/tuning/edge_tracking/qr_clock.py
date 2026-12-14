@@ -25,9 +25,13 @@ PLAYWRIGHT = "playwright==1.66.0"
 # Beyond this the video froze or a QR misread: 8x the 250 ms bar, and never latency to report.
 MAX_MS = 2000
 MIN_READ_RATE = 0.8  # below it the capture is repeated
+# The filmed QR holds each time this long; why: docs/tuning/edge-tracking.md "QR clock".
+HOLD_MS = 50
 
 
-def capture(source: dict[str, str], out: Path, seconds: float, rate: float, headless: bool) -> None:
+def capture(
+    source: dict[str, str], out: Path, seconds: float, rate: float, headless: bool, hold_ms: int
+) -> None:
     """Open the page in full-screen Chrome, for the camera; save ``rate`` screenshots a second."""
     try:
         from playwright.sync_api import sync_playwright
@@ -47,9 +51,9 @@ def capture(source: dict[str, str], out: Path, seconds: float, rate: float, head
         cdp.send(
             "Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "fullscreen"}}
         )
-        page.goto(f"{PAGE.as_uri()}?{urlencode(source)}")
+        page.goto(f"{PAGE.as_uri()}?{urlencode({**source, 'hold': hold_ms})}")
         page.wait_for_function("document.getElementById('video').currentTime > 0", timeout=30_000)
-        layout = {}
+        layout: dict[str, object] = {"hold_ms": hold_ms}
         for region in REGIONS:
             box = page.locator(f"#{region}").bounding_box()
             if box is None:
@@ -72,7 +76,7 @@ def _newest(image: np.ndarray) -> int | None:
 
 
 def analyse(shots: Path) -> dict[str, object]:
-    """Per screenshot, clock QR minus the video's newest QR (ms); unreadable ones only counted."""
+    """Per screenshot, clock QR minus the video's newest QR, less half the hold (ms)."""
     layout_file = shots / "layout.json"
     if not layout_file.is_file():
         raise StartupError(f"no {layout_file}: run `qr_clock capture --out {shots}` first")
@@ -86,7 +90,11 @@ def analyse(shots: Path) -> dict[str, object]:
         for region in REGIONS:
             x, y, w, h = layout[region]
             read[region].append(_newest(image[y : y + h, x : x + w]))
-    both = [c - v for c, v in zip(*read.values(), strict=True) if c is not None and v is not None]
+    # the camera saw the held QR some time within its hold: its middle, on average
+    half = layout.get("hold_ms", 0) / 2
+    both = [
+        c - v - half for c, v in zip(*read.values(), strict=True) if c is not None and v is not None
+    ]
     ms = [d for d in both if 0 <= d <= MAX_MS]
     rate = len(ms) / len(paths) if paths else 0.0
     stats = (
@@ -118,13 +126,14 @@ def main(argv: list[str] | None = None) -> int:
     cap.add_argument("--seconds", type=float, default=120)
     cap.add_argument("--rate", type=float, default=10, help="screenshots per second")
     cap.add_argument("--headless", action="store_true", help="no window (no camera can film it)")
+    cap.add_argument("--hold", type=int, default=HOLD_MS, help="ms the filmed QR holds each time")
     ana = sub.add_parser("analyse", help="decode a capture's screenshots")
     ana.add_argument("shots", type=Path)
     args = p.parse_args(argv)
 
     if args.command == "capture":
         src = {"whep": args.whep} if args.whep else {"video": args.video}
-        capture(src, args.out, args.seconds, args.rate, args.headless)
+        capture(src, args.out, args.seconds, args.rate, args.headless, args.hold)
         logger.info(f"{len(list(args.out.glob('*.jpg')))} screenshots in {args.out}")
         return 0
     result = analyse(args.shots)

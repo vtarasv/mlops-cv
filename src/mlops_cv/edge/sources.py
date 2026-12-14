@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import itertools
+import logging
+import select
 import subprocess
 import time
 from collections.abc import Generator
@@ -11,9 +14,11 @@ from pathlib import Path
 
 import numpy as np
 
-from mlops_cv.config.settings import EdgeSettings
+from mlops_cv.config.settings import EdgeDegradationSettings, EdgeSettings
 from mlops_cv.edge.replay import ReplayFile, record_path, yuv_path
 from mlops_cv.startup import StartupError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +28,7 @@ class Frame:
     name: str
     stamp: float  # the tracker's clock: index / fps on replay, so a late frame keeps its time
     arrival: float
+    lost: bool = False  # a generated "CAMERA LOST" frame, not the camera's
 
 
 def i420_shape(size: tuple[int, int]) -> tuple[int, int]:
@@ -38,37 +44,100 @@ def camera_command(edge: EdgeSettings) -> list[str]:
     ]
 
 
-def camera(command: list[str], size: tuple[int, int]) -> Generator[Frame]:
-    """Frames off ``command``'s stdout, stamped as each one's last byte arrives."""
+class _Run:
+    """One run of the camera command: its stdout read a frame at a time, each with a deadline."""
+
+    def __init__(self, command: list[str], n: int) -> None:
+        try:
+            # Own session: a terminal Ctrl-C stops Python, which then stops the child.
+            self.proc = subprocess.Popen(
+                command, stdout=subprocess.PIPE, bufsize=0, start_new_session=True
+            )
+        except FileNotFoundError:
+            raise StartupError(
+                f"{command[0]} not found — flash the edge image (yocto/README.md)"
+            ) from None
+        self.buf, self.got = bytearray(n), 0
+
+    def read(self, deadline: float | None) -> bytearray | None:
+        """The next frame's bytes; None at ``deadline``, keeping a part read; EOFError at exit."""
+        out = self.proc.stdout
+        assert isinstance(out, io.FileIO)
+        view = memoryview(self.buf)
+        while self.got < len(self.buf):
+            wait = None if deadline is None else max(0.0, deadline - time.monotonic())
+            if not select.select([out], [], [], wait)[0]:
+                return None
+            if not (k := out.readinto(view[self.got :])):
+                raise EOFError(f"{self.proc.args[0]} stopped (exit {self.proc.poll()})")  # type: ignore[index]
+            self.got += k
+        frame, self.buf, self.got = self.buf, bytearray(len(self.buf)), 0
+        return frame
+
+    def close(self, kill: bool = False) -> None:
+        self.proc.kill() if kill else self.proc.terminate()  # a stalled camera may ignore SIGTERM
+        self.proc.wait()
+        self.proc.stdout.close()  # type: ignore[union-attr]
+
+
+def camera(
+    command: list[str],
+    size: tuple[int, int],
+    lost: np.ndarray | None = None,
+    fps: float = 30,
+    timing: EdgeDegradationSettings | None = None,
+) -> Generator[Frame]:
+    """Frames off ``command``'s stdout, stamped on arrival; with ``lost``, L3 (docs/edge.md)."""
+    timing = timing or EdgeDegradationSettings()
     if size[0] % 64:  # rpicam-vid pads the I420 stride otherwise
         raise StartupError(f"frame width {size[0]} isn't a multiple of 64 — set EDGE__FRAME_SIZE")
     shape = i420_shape(size)
-    n = shape[0] * shape[1]
+    run, count = _Run(command, shape[0] * shape[1]), itertools.count()
+    alive, last, lost_at, show_at, restart_at = True, None, None, 0.0, 0.0
     try:
-        # Own session: a terminal Ctrl-C stops Python, which then stops the child.
-        proc = subprocess.Popen(command, stdout=subprocess.PIPE, start_new_session=True)
-    except FileNotFoundError:
-        raise StartupError(
-            f"{command[0]} not found — flash the edge image (yocto/README.md)"
-        ) from None
-    assert proc.stdout is not None
-    try:
-        for index in itertools.count():
-            buf = proc.stdout.read(n)
-            stamp = time.monotonic()
-            if len(buf) < n:
-                if not index:
+        while True:
+            if lost_at is not None:
+                deadline = show_at
+            else:
+                deadline = (
+                    None if lost is None or last is None else time.monotonic() + timing.lost_s
+                )
+            buf = None
+            try:
+                if alive:
+                    buf = run.read(deadline)
+                else:  # an exited camera waits for its restart
+                    time.sleep(max(0.0, show_at - time.monotonic()))
+            except EOFError:
+                if last is None:
                     raise StartupError(
                         f"{command[0]} gave no frame (its error is above) — `systemctl stop "
                         "mlops-cv-edge` if it runs, else `rpicam-hello --list-cameras`"
-                    )
-                raise EOFError(f"{command[0]} stopped (exit {proc.poll()})")
-            i420 = np.frombuffer(buf, np.uint8).reshape(shape)
-            yield Frame(i420, index, str(index), stamp, stamp)
+                    ) from None
+                if lost is None:
+                    raise
+                alive = False
+            now = time.monotonic()
+            if buf is not None:
+                if lost_at is not None:
+                    logger.info(f"{command[0]} back after {now - lost_at:.2f} s")
+                last, lost_at, i = now, None, next(count)
+                yield Frame(np.frombuffer(buf, np.uint8).reshape(shape), i, str(i), now, now)
+                continue
+            assert lost is not None
+            if lost_at is None:
+                logger.warning(f"{command[0]} lost: {'exited' if not alive else 'no frame'}")
+                lost_at = show_at = restart_at = now
+            if now >= restart_at:
+                run.close(kill=True)
+                run, alive = _Run(command, shape[0] * shape[1]), True
+                restart_at = now + timing.restart_s
+            if now >= show_at:
+                i = next(count)
+                yield Frame(lost, i, str(i), now, now, lost=True)
+                show_at = max(show_at + 1 / fps, now)
     finally:
-        proc.terminate()
-        proc.wait()
-        proc.stdout.close()
+        run.close()
 
 
 def replay_record(replay_dir: Path, sequence: str, size: tuple[int, int]) -> ReplayFile:

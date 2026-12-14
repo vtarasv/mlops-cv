@@ -149,12 +149,26 @@ class EdgeTrackerSettings(BaseModel):
     lost_track_s: float = 1.0  # by frame timestamps
 
 
+class EdgeDegradationSettings(BaseModel):
+    """The degradation ladder's triggers; a rate is 1000 / one set's frame-to-tracks ms."""
+
+    on: bool = True  # off: the served line only, and an exited camera ends the run
+    down_hz: float = 5.0  # (A) detection age p95 ~400 ms; served line below it for down_s -> L1
+    down_s: float = 3.0  # (A)
+    up_hz: float = 7.0  # (A) the fallback's rate / ratio at or above it for up_s -> back to L0
+    up_s: float = 10.0  # (A)
+    ratio: float = 4.3  # (M) n320 47.5 Hz / n640 11.1 Hz, whole detect loop beside the encoder
+    lost_s: float = 0.5  # (A) no camera frame for this long, waiting -> L3
+    restart_s: float = 2.0  # (A) a lost camera's restart period; rpicam-vid needs 0.36 s (M)
+
+
 class EdgeSettings(BaseModel):
     """The edge device's serving configuration (docs/projects/edge-tracking/)."""
 
     served_line: Line = ModelLine("yolo26n", 640)
     fallback_line: Line = ModelLine("yolo26n", 320)  # what the device drops to under load
     tracker: EdgeTrackerSettings = EdgeTrackerSettings()
+    degradation: EdgeDegradationSettings = EdgeDegradationSettings()
     frame_size: tuple[int, int] = (1280, 720)  # width, height of the camera's frames and replay's
     replay_dir: Path = Path("/data/replay")  # one raw I420 file per test sequence
     camera_mode: str = "1920:1080:10"  # rpicam-vid --mode: the IMX219's centre crop (ADR-001)

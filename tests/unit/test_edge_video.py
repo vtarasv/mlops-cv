@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import sys
 import urllib.request
 from pathlib import Path
@@ -12,6 +13,7 @@ import numpy as np
 import pytest
 
 from mlops_cv.edge import video
+from mlops_cv.tracking.edge_record import Level
 
 W, H = 128, 64
 GREY = 128
@@ -183,3 +185,17 @@ def test_an_encoder_that_cannot_start_is_logged_and_retried(tmp_path, caplog) ->
     with caplog.at_level("ERROR"):
         assert encoder.write(np.zeros(3, np.uint8)) is False
     assert "no-ffmpeg" in caplog.text and encoder.proc is None
+
+
+def test_the_lost_frame_is_a_whole_i420_frame_with_text() -> None:
+    frame = video.lost_frame((128, 64))
+    assert frame.shape == (96, 128) and frame.dtype == np.uint8
+    luma = frame[:64]
+    assert luma.min() < 60 and luma.max() > 200  # white text on dark grey
+
+
+def test_the_status_names_its_level_for_the_page() -> None:
+    """The page shows the name the status sends: the levels are listed only in the enum."""
+    sent = json.loads(STATUS.model_copy(update={"level": Level.TRACKING_DOWN}).model_dump_json())
+    assert (sent["level"], sent["level_name"]) == (2, "L2 tracking down")
+    assert "s.level_name" in video.PAGE.read_text()

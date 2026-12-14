@@ -14,9 +14,10 @@ from typing import Any
 
 import cv2
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 from mlops_cv.data.convert_visdrone_vid import YOLO_NAMES
+from mlops_cv.tracking.edge_record import Level
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,16 @@ def overlay(i420: np.ndarray, rows: np.ndarray) -> np.ndarray:
         cv2.rectangle(bgr, (x1, y1), (x2, y2), color, 2)
         label = f"{YOLO_NAMES[cls]} {track_id}"
         cv2.putText(bgr, label, (x1, y1 - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)
+
+
+def lost_frame(size: tuple[int, int]) -> np.ndarray:
+    """The I420 frame the stream shows while the camera is lost."""
+    bgr = np.full((size[1], size[0], 3), 40, np.uint8)
+    text, font, scale, thick = "CAMERA LOST", cv2.FONT_HERSHEY_SIMPLEX, size[1] / 360, 3
+    (w, h), _ = cv2.getTextSize(text, font, scale, thick)
+    org = ((size[0] - w) // 2, (size[1] + h) // 2)
+    cv2.putText(bgr, text, org, font, scale, (255, 255, 255), thick)
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)
 
 
@@ -94,7 +105,7 @@ class Encoder:
 class Status(BaseModel):
     """The operator page's status line; the browser adds the link state."""
 
-    level: int
+    level: Level
     line: str | None
     fps: float  # frames into the encoder
     detector_hz: float
@@ -103,6 +114,11 @@ class Status(BaseModel):
     temp_c: float | None
     counts: dict[str, int]
     total: int
+
+    @computed_field
+    @property
+    def level_name(self) -> str:
+        return self.level.label
 
 
 class Page:

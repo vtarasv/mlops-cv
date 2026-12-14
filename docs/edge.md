@@ -266,8 +266,9 @@ without exiting freezes the stream until it sends again.
 ## Operator page
 
 `http://<pi-host>:8090/` (`EDGE__PAGE_PORT`): the video, played from MediaMTX over WHEP with its
-`reader.js` (each box labelled with class and track id, black on a strip of its class's colour, which
-stays legible through the 2 Mbit/s encode), and a status line the video process sends once a second over server-sent events:
+`reader.js`, each box labelled with class and track id in black on a strip of its class's colour
+(legible through the 2 Mbit/s encode), and a status line the video process sends once a second
+over server-sent events:
 degradation level, model line, frames/s into the encoder, detector rate, inference ms, frame age (how old the
 frame behind the drawn boxes is), SoC temperature and objects per class. The browser adds the link
 state: "link degraded" below 15 decoded frames/s for 2 s, "connection lost" after 2 s without a

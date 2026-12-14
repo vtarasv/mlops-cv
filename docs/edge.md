@@ -227,19 +227,25 @@ holds is shown:
 | L3 camera lost | `rpicam-vid` exits, or sends no frame within 0.5 s of the video process waiting for one | a generated "CAMERA LOST" frame at 30 fps into the encoder; `rpicam-vid` restarted at once, then every 2 s | the first real frame |
 
 A rate is 1000 ÷ one track set's frame-to-tracks ms (preprocess to tracker, not the wait for a
-frame), so it follows load on cores 1–3, not the source's fps. 5 Hz was set to keep detection
-age p95 near 400 ms (A); at a steady rate that needs about 9 Hz, and under a CPU hog the slow
-tail of set times decides it (M, [reproduced failure](tuning/edge-tracking.md#reproduced-failure-a-cpu-hog-degradation-off-and-on)).
-4.3 is n640's per-frame detect time (conversion, preprocess, forward, NMS) over
-n320's on the Pi 5 beside the encoder: 11.1 Hz against 47.5 Hz (M); under three busy loops on
-cores 1–3 it was 6.3–6.9× by median and 2.2–2.4× by mean (M). It scales the whole frame-to-tracks time, as it was measured. The 5–7 Hz gap is the
-hysteresis. Every threshold is in `EDGE__DEGRADATION__*`; the hold times, 0.5 s and the 2 s
-restart period are (A). The restart period must exceed `rpicam-vid`'s time to its first frame
-(0.34–0.36 s, M), or a restarting camera is killed before it sends one. Temperature is in each level-change line and
-the 10 s journal line, and on the status line; it is never a trigger. The line the tracking
-process runs is a shared index it reads before each frame; a set in flight at a switch is rated
-as its own line's. L3 covers a camera lost after the first frame: no first frame is still a
-startup error.
+frame), so it follows load on cores 1–3, not the source's fps. The 5–7 Hz gap is the hysteresis.
+Every threshold is in `EDGE__DEGRADATION__*`; the hold times, 0.5 s and the 2 s restart period
+are (A). The restart period must exceed `rpicam-vid`'s time to its first frame (0.34–0.36 s, M),
+or a restarting camera is killed before it sends one.
+
+**Two thresholds are known not to hold and await remeasurement** (M,
+[reproduced failure](tuning/edge-tracking.md#reproduced-failure-a-cpu-hog-degradation-off-and-on)):
+
+- 5 Hz was set to keep detection age p95 near 400 ms. At a steady rate that needs about 9 Hz,
+  and under a CPU hog the slow tail of set times decides it, whatever the mean rate.
+- 4.3 is n640's per-frame detect time (conversion, preprocess, forward, NMS) over n320's on the
+  Pi 5 beside the encoder: 11.1 Hz against 47.5 Hz. It scales the whole frame-to-tracks time, as
+  it was measured. Under three busy loops on cores 1–3 the ratio was 6.3–6.9× by median and
+  2.2–2.4× by mean.
+
+Temperature is in each level-change line and the 10 s journal line, and on the status line; it
+is never a trigger. The line the tracking process runs is a shared index it reads before each
+frame; a set in flight at a switch is rated as its own line's. L3 covers a camera lost after the
+first frame: no first frame is still a startup error.
 
 On the Pi 5 with the camera (M): a killed tracking process is back (L2 → L0) in 2.55 s, both
 models loading; a killed `rpicam-vid` in 0.43–0.45 s; a stalled one is L3 after 0.49 s and back

@@ -79,11 +79,17 @@ def test_readings_outside_the_window_are_dropped_and_counted(tmp_path: Path) -> 
     assert result["read_rate"] == 0.5 and result["repeat"]
 
 
-def test_half_the_hold_comes_off_each_reading(tmp_path: Path) -> None:
+def test_half_the_hold_comes_off_each_reading_before_the_window(tmp_path: Path) -> None:
     t = 1797176717000
-    write_capture(tmp_path, [(t, t - 150), (t, t - 200)])
+    write_capture(tmp_path, [(t, t - 150), (t, t - 200), (t, t - 10)])
     (tmp_path / "layout.json").write_text(json.dumps({**LAYOUT, "hold_ms": 50}))
-    assert qr_clock.analyse(tmp_path)["glass_to_glass_ms"] == [125, 175]
+    result = qr_clock.analyse(tmp_path)
+    assert result["glass_to_glass_ms"] == [125, 175]  # 10 - 25 < 0: no latency to report
+    assert result["out_of_window"] == 1
+
+
+def test_the_page_holds_as_long_as_capture_asks_by_default() -> None:
+    assert f"params.get('hold') ?? {qr_clock.HOLD_MS})" in qr_clock.PAGE.read_text()
 
 
 def test_a_capture_at_80_percent_readable_stands(tmp_path: Path, caplog) -> None:

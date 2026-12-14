@@ -25,7 +25,7 @@ PLAYWRIGHT = "playwright==1.66.0"
 # Beyond this the video froze or a QR misread: 8x the 250 ms bar, and never latency to report.
 MAX_MS = 2000
 MIN_READ_RATE = 0.8  # below it the capture is repeated
-# The filmed QR holds each time this long: unheld, one exposure blends QRs (H12: 0 % read).
+# The filmed QR holds each time this long; why: docs/tuning/edge-tracking.md "QR clock".
 HOLD_MS = 50
 
 
@@ -90,9 +90,12 @@ def analyse(shots: Path) -> dict[str, object]:
         for region in REGIONS:
             x, y, w, h = layout[region]
             read[region].append(_newest(image[y : y + h, x : x + w]))
-    both = [c - v for c, v in zip(*read.values(), strict=True) if c is not None and v is not None]
     # the camera saw the held QR some time within its hold: its middle, on average
-    ms = [d - layout.get("hold_ms", 0) / 2 for d in both if 0 <= d <= MAX_MS]
+    half = layout.get("hold_ms", 0) / 2
+    both = [
+        c - v - half for c, v in zip(*read.values(), strict=True) if c is not None and v is not None
+    ]
+    ms = [d for d in both if 0 <= d <= MAX_MS]
     rate = len(ms) / len(paths) if paths else 0.0
     stats = (
         dict(zip(("p50", "p95", "max"), np.percentile(ms, [50, 95, 100]).tolist(), strict=True))

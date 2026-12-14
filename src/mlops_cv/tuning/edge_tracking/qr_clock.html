@@ -1,8 +1,5 @@
 <!DOCTYPE html>
-<!-- QR clock: beside the Pi's video, the desktop's time as two QRs. #clock, redrawn every display
-     frame, is now for the screenshot; #target, held ?hold=<ms>, is what the camera
-     films: one exposure spans several display frames and blends unheld QRs into grey.
-     ?whep=<WHEP URL> plays a WHEP stream; ?video=<URL> loops a video file instead. -->
+<!-- QR clock: ?whep= or ?video=, ?hold=<ms>; see docs/tuning/edge-tracking.md "QR clock". -->
 <html>
 <head>
 <meta charset="utf-8">
@@ -26,11 +23,10 @@
 <script>
   const QUIET = 4;  // modules of white around the code, as the QR spec asks
   const params = new URLSearchParams(location.search);
-  const HOLD = Number(params.get('hold') ?? 0);
+  const HOLD = Number(params.get('hold') ?? 50);
 
   function draw(canvas, ms) {
-    // version 1 holds 17 digits at H; big modules read best on camera, and H's 30 % recovery reads
-    // the frames whose exposure spans a QR change as one of the two times
+    // version 1 holds 17 digits at H: big modules, and H reads a blend of two times as one
     const code = qrcode(1, 'H');
     code.addData(String(ms), 'Numeric');
     code.make();

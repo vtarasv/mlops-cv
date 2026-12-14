@@ -251,14 +251,51 @@ n320 sets of at most 33 ms (7 Hz × 4.3), which never came. That is the right ca
 would have run at about 2.3 Hz.
 
 **The 5 Hz arithmetic holds only at a steady rate.** On a steady detector the arrival gap p95 is
-about two set times plus one frame: 0.200 s at 10.8 sets/s on an unloaded replay of one sequence.
-That matches "frame waits for the next set + the set itself". But the 5 Hz bar left out the time from
-the arrival stamp to the operator's screen (93 ms p95, measured from the stamp to Chrome showing the
-frame beside the encoder). With it,
-detection age p95 reaches 400 ms at a set time near 135 ms (about 7.5 Hz), not 190 ms. Under the
-hog the slow tail of set times decides the p95: 1.03 s at a mean of 4.9–5.3 sets/s, 1.23–1.25 s at
-2.3. A trigger on the mean rate does not bound detection age there. The glass-to-glass p95 from the
-live run replaces the 93 ms.
+about two set times: 0.200 s at 10.8 sets/s on an unloaded replay of one sequence, 0.203 s at
+9.99 sets/s in the live run below. That matches "frame waits for the next set + the set itself".
+But the 5 Hz bar counted only the sensor-to-arrival delay, not the rest of the way to the
+operator's screen. With the live run's glass-to-glass p95 (178 ms), detection age p95 reaches
+400 ms at a set time near 110 ms, about 9 Hz, not 190 ms (5 Hz). Under the hog the slow tail of set
+times decides the p95: 1.03 s at a mean of 4.9–5.3 sets/s, 1.23–1.25 s at 2.3. A trigger on the
+mean rate does not bound detection age there.
+
+## Live run: the camera at the thermal plateau
+
+The served configuration (n640 v3, degradation ladder on, one viewer) ran on the camera for 26 min
+(2026-12-14, 07:37–08:03 UTC), filming the QR clock on the desktop's screen from about 50 cm. The
+1 Hz SoC temperature, the ARM clock and the firmware throttle flags were logged throughout, and the
+shown record was on. Readings are over minutes 20–25 unless said otherwise. The operator page was
+sampled headless over minutes 14–19 (WebRTC `getStats` of the one viewer), and the QR capture ran
+over minutes 20–22. The record over minutes 20–25 is on v3's record run as
+`live-camera-min20-25`. All numbers are (M).
+
+| Requirement | Target | Live run | |
+|---|---|---|---|
+| glass-to-glass p95 | ≤ 250 ms | 178 ms (p50 148, max 193; 973 of 1,200 screenshots read, 81 %) | met |
+| detection age p95 | ≤ 400 ms | 381 ms = 178 + arrival gap p95 203 ms (a conservative bound) | met |
+| time-to-track p95 | ≤ 1 s | 5.92 s = replay 5.74 s + 0.178 (p50 0.42 s), over the 57.6 % of objects ever tracked | not met |
+| video | ≥ 15 frames/s | 30.0 into the encoder; 30.0 decoded at the operator (min 27.7 per second) | met |
+| tracker input | ≥ 10 Hz | 9.99 track sets/s, L0 throughout | missed by 0.01 Hz |
+| stream, 1280×720 | ≤ 3 Mbit/s | 1.76 Mbit/s mean, 1.82 p95, 2.11 max (1-s RTP payload at the viewer) | met |
+| thermal plateau | 20 min, cooler on | 84.7 → 85.2 °C over minutes 15–20, 85.3 → 85.0 over 20–25 | reached, throttled |
+| power | reported | not measured: no meter | gap |
+
+**This plateau was throttled.** The SoC was already at 84 °C in the first two minutes and sat at
+85.0 °C mean (max 87.0) over the window, with the fan running. The firmware reported the soft
+temperature limit or a capped, throttled ARM clock on every sample of the window. Its measured ARM
+clock was 1.5 GHz for 64 % of it (mean 1.7 GHz), while cpufreq still read 2.4 GHz. Inference rose
+from about 76 ms in the cool camera runs to 89–97 ms, and the tracker rate fell from 12 to 9.9 Hz.
+The same application on the camera earlier ran at 64–75 °C without throttling. What changed was
+not measured: the Pi was remounted, upside down, to face the screen, and the room was not measured.
+
+**Glass-to-glass method.** The filmed QR holds each time for 50 ms, so the camera can read it
+(a QR redrawn every display frame on this 165 Hz panel blended into grey). `analyse` subtracts half
+the hold, so each reading is good to ±25 ms. A 20-s pre-check read 83.5 % (p95 176 ms).
+
+**Detection age** adds the record's arrival gap to glass-to-glass: from the frame behind the drawn
+boxes to the frame they are drawn on, both stamped on arrival, then that frame to the screen. The
+scene was a screen with about 1.8 tracks drawn per frame, lighter work than a busy replay, so the
+detector rate is a best case for this temperature.
 
 ## CPU hog
 

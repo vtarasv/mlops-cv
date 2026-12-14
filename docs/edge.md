@@ -228,7 +228,7 @@ holds is shown:
 
 A rate is 1000 ÷ one track set's frame-to-tracks ms (preprocess to tracker, not the wait for a
 frame), so it follows load on cores 1–3, not the source's fps. 5 Hz was set to keep detection
-age p95 near 400 ms (A); at a steady rate that needs about 7.5 Hz, and under a CPU hog the slow
+age p95 near 400 ms (A); at a steady rate that needs about 9 Hz, and under a CPU hog the slow
 tail of set times decides it (M, [reproduced failure](tuning/edge-tracking.md#reproduced-failure-a-cpu-hog-degradation-off-and-on)).
 4.3 is n640's per-frame detect time (conversion, preprocess, forward, NMS) over
 n320's on the Pi 5 beside the encoder: 11.1 Hz against 47.5 Hz (M); under three busy loops on

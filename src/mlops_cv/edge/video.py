@@ -22,6 +22,7 @@ from mlops_cv.tracking.edge_record import Level
 logger = logging.getLogger(__name__)
 
 COLORS = ((0, 220, 0), (0, 165, 255), (255, 0, 255))
+FONT = cv2.FONT_HERSHEY_SIMPLEX
 PAGE = Path(__file__).with_name("track_view.html")
 RETRY_S = 1.0  # between encoder starts: one that can't connect exits at once
 STATUS_S = 1.0  # the status line's period; the browser calls the link lost after 2 s without one
@@ -36,7 +37,10 @@ def overlay(i420: np.ndarray, rows: np.ndarray) -> np.ndarray:
         color = COLORS[cls % len(COLORS)]
         cv2.rectangle(bgr, (x1, y1), (x2, y2), color, 2)
         label = f"{YOLO_NAMES[cls]} {track_id}"
-        cv2.putText(bgr, label, (x1, y1 - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+        (w, h), base = cv2.getTextSize(label, FONT, 0.6, 2)
+        top = max(y1 - h - base - 4, 0)  # a box at the frame's top gets its label inside
+        cv2.rectangle(bgr, (x1, top), (x1 + w + 4, top + h + base + 4), color, -1)
+        cv2.putText(bgr, label, (x1 + 2, top + h + 2), FONT, 0.6, (0, 0, 0), 2)
     return cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)
 
 

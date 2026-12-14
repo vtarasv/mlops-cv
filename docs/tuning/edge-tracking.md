@@ -141,6 +141,72 @@ Each side is a `runs:/` artifact URI or a local `tracks.json` (a `--out` dump). 
 minus baseline for HOTA and IDF1 in points with the 95 % interval of a paired bootstrap over the
 sequences both cover (1,000 resamples, `track_scores.paired_bootstrap`).
 
+## Replay comparison: PyTorch → NCNN on the Pi 5
+
+Every cell (v2 n320, v3 n640, v4 s320, v5 s640) replays the whole test split (17 sequences, 6,635
+frames) on 4 threads, through the sessions above (2026-12-13/14). Each pass is gated with
+`optimize.edge_gate --model-version <v>` and compared step by step with `compare`. All numbers are
+(M) unless labelled.
+
+**The chain per cell.** Rate is frame-to-tracks, in frames/s. × is the step's speed-up. Δ is the
+paired-bootstrap Δ HOTA / Δ IDF1 in points, with its 95 % interval.
+
+| cell | PyTorch FP32 | → NCNN true FP32 (runtime) | → NCNN FP16 as served (precision) | PyTorch → served |
+|---|---|---|---|---|
+| n320 | 13.17 | 29.64, 2.25×, Δ 0.00 / 0.00 | 52.81, 1.78×, Δ −0.03 [−0.20, +0.18] / −0.13 [−0.38, +0.19] | **4.01×** |
+| n640 | 4.20 | 7.11, 1.69×, Δ 0.00 / 0.00 | 14.79, 2.08×, Δ −0.22 [−0.51, +0.07] / −0.34 [−0.80, +0.03] | **3.52×** |
+| s320 | 6.21 | 11.83, 1.91×, Δ 0.00 / 0.00 | 23.72, 2.01×, Δ −0.27 [−0.46, −0.12] / −0.39 [−0.72, −0.10] | **3.82×** |
+| s640 | 1.72 | 2.89, 1.68×, Δ 0.00 / 0.00 | 5.87, 2.03×, Δ +0.05 [−0.25, +0.34] / +0.16 [−0.33, +0.62] | **3.41×** |
+
+PyTorch and NCNN true FP32 give the same tracks in every cell: the same rows, classes and ids on
+all 6,635 frames, with boxes within 8.1 px. So the runtime step changes only speed, and all of the
+accuracy change is the FP16 step. Every cell meets both requirements: ≥ 2× the PyTorch rate, and
+Δ HOTA and Δ IDF1 ≥ −2.0 points.
+
+**Trade-off over the four cells**, as served. HOTA and IDF1 are in %. Time-to-track is over the
+objects ever matched, plus the pass's p95 latency.
+
+| cell | frames/s | inference p50 ms | HOTA | IDF1 | IDSW | time-to-track p50 / p95 s | objects matched |
+|---|---|---|---|---|---|---|---|
+| n320 | 52.81 | 13.1 | 25.19 | 25.55 | 1130 | 0.49 / 6.69 | 35.6 % |
+| n640 | 14.79 | 58.7 | 35.83 | 41.95 | 1434 | 0.27 / 5.74 | 57.6 % |
+| s320 | 23.72 | 36.2 | 29.38 | 32.13 | 1090 | 0.41 / 5.84 | 44.1 % |
+| s640 | 5.87 | 161.1 | 39.82 | 48.12 | 1734 | 0.27 / 5.33 | 65.9 % |
+
+**INT8 is a negative result** from the earlier scratch sessions, not rerun here (aciq, 96 of 102
+convolutions in int8). It ran at 0.99× / 0.93× / 1.17× / 1.10× the FP16 rate (n320 / n640 / s320 /
+s640). Against FP16 its Δ HOTA was −2.28 / −1.49 / −2.31 / −1.82 and its Δ IDF1 −1.92 / −1.72 /
+−3.47 / −2.72. It is barely faster or slower, and it misses the −2.0 bar in three cells.
+
+**Reproduction.** Every tracks dump is byte-identical to the scratch sessions' dump of the same row,
+so the scores, the per-step Δs and their intervals match exactly. The noise check (n320 as served,
+three times) read 53.52 / 53.48 / 53.29 frames/s, a 0.43 % spread.
+
+Against the scratch sessions, the PyTorch rates differ by −0.3 to +2.4 % and the NCNN rates by +2.5
+to +10.5 %, both beyond that noise. The firmware throttles the Arm cores progressively from 80 °C,
+and the GPU too at 85 °C (D). The scratch NCNN session ran the SoC at 82–84 °C mean (max 86.5 °C).
+In its hottest passes (s320 and s640 as served, s320 true FP32), 16–26 % of frames fell in a slow
+inference mode (≥ 8 % above the median). s640 true FP32, at 360 ms a frame, ran uniformly 7 %
+slower instead. This run kept the SoC at 72–79 °C mean (max 81.5 °C), and ≤ 1.5 % of frames were
+slow. The scratch PyTorch session ran at 79–83 °C mean, nearer the onset, and its rates moved less.
+The firmware throttle flags were read at 1 Hz (as `vcgencmd get_throttled` reads them) through the
+second part of Session A and all of Session B. They showed the soft temperature limit active for
+1 s, and the measured Arm clock was 2.4 GHz in all but 0–14 s of each pass. So these rates are
+those of a Pi held below the throttle onset. A hotter room or a weaker cooler costs up to about
+10 % on NCNN (inferred).
+
+**Thermals and protocol.** Idle before Session A was 45–48 °C (the room was not measured). Session B
+started straight after it, at 57 °C. Each session warmed up on s640 for 20 min (forward p50 160 ms
+NCNN, 570 ms PyTorch). Every pass in the tables started on a plateau. Each waited 0–30 s for one,
+and none hit the 15-min settle limit. Session A ran in two parts. The first
+used the driver without the settle wait, so its off-plateau passes were remeasured in the second;
+the reruns read within 1.7 % of the originals.
+
+**Package versions.** Edge image: kernel 6.18.33-v8-16k, Python 3.14.7, ncnn 1.0.20260526, numpy
+2.4.3, OpenCV 4.13.0 (Yocto), scipy 1.18.0, supervision 0.33.2, trackers 2.7.1. PyTorch venv:
+CPython 3.12.16, torch 2.12.1+cpu, ultralytics 8.4.72, numpy 2.4.6, opencv-python-headless
+4.13.0.92, and the same scipy, supervision and trackers. Each pass logs its set as `packages.json`.
+
 ## CPU hog
 
 ```bash

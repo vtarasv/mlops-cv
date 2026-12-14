@@ -24,8 +24,8 @@ Once per card. Pick the OS:
   `ffmpeg`) and the camera stack are in the image. Build and flash it:
   [yocto/README.md](../yocto/README.md). The edge image is Python 3.14 with the runtime packages
   above plus `rpicam-vid`; no pip, torch or git. Its rootfs holds about 591 MiB (350 packages) in
-  a 1 GiB partition. The first boot formats the rest of the card as `/data`, where the code,
-  `.env`, models and frames live.
+  a 1 GiB partition. The first boot formats the rest of the card as `/data` (27.4 GiB on a 32 GB
+  card, M), where the code, `.env`, models and frames live.
 
 - **Raspberry Pi OS:** install the camera apps and a venv of the lock's `edge` group. On the desktop:
 
@@ -123,8 +123,9 @@ alone, and a tracking error is only logged.
   latter.
 - The report: `edge/<label>-tracking.md`.
 
-Served line (n640 v3, `ncnn-fp16-640`, 4 threads) (M): HOTA 0.358, IDF1 0.420, 1,434 ID switches,
-14.13 frames/s, time-to-track p50 0.27 s and p95 5.74 s over the 57.6 % of objects ever tracked.
+Served line (n640 v3, `ncnn-fp16-640`, 4 threads, at the thermal plateau) (M): HOTA 0.358, IDF1
+0.420, 1,434 ID switches, 14.79 frames/s, time-to-track p50 0.27 s and p95 5.74 s over the 57.6 %
+of objects ever tracked.
 
 The PyTorch baseline (`torch-fp32-<imgsz>`) and NCNN in true FP32 are measured with the
 harness in [tuning/edge-tracking.md](tuning/edge-tracking.md), onto the same record.
@@ -203,9 +204,13 @@ python3 -m mlops_cv.edge.track_view --replay uav0000009_03358_v # a replay file;
 ```
 
 On the Pi 5 with the camera, before the video output existed (M, 4 min, n640): 30.0 frames/s
-read, 0 dropped, 13.6 tracks/s (inference about 68 ms), core 0 at 16 %, cores 1–3 at
-91–94 %. A killed tracking process is tracking again 2.4 s later (1 s wait, then spawn and model
-load); the read rate doesn't move.
+read, 0 dropped, 13.6 tracks/s (preprocess about 4.3 ms, inference 68, NMS 0.7, tracker 0.3),
+core 0 at 16 %, cores 1–3 at 91–94 %. A killed tracking process is tracking again 2.4 s later (1 s wait, then spawn and model
+load); the read rate doesn't move. With the encoder and one viewer (M, 5 min, dark room): 30.0
+frames/s decoded in the browser, 12.0–12.4 tracks/s (inference about 76 ms), core 0 at 64 % mean
+and 71 % max (`ffmpeg` 42 %, `rpicam-vid` 10 %, video process 8 %, MediaMTX 3 %), the tracking
+process at 274 % of cores 1–3. A replay sequence (no `rpicam-vid`) with up to ~30 boxes drawn: core 0 at 65 % mean
+(73 % max), 9.8–11.3 tracks/s, tracker 2.7–3.7 ms. After a reboot the video is up in 8.3 s.
 
 Each line's model lives at `/data/models/<model>-<imgsz>/ncnn-fp16-<imgsz>_ncnn_model`; the
 degradation ladder needs both lines' (`--pull-only`). Stop
@@ -276,7 +281,8 @@ EDGE__SHOWN_RECORD=/data/shown/<name>.jsonl python3 -m mlops_cv.edge.track_view 
 
 The video process writes one `ShownFrame` line per frame it hands to the encoder: the frame, its
 arrival, the processed frame whose tracks it drew and that frame's arrival (one monotonic clock),
-the tracks, the model line and the degradation level. It refuses to start if the file exists. On
+the tracks, the model line and the degradation level. It refuses to start if the file exists. A line is about 1.1 KB (M: 1.1 MB for a
+1,000-frame replay). On
 replay, frames are named by their file names, so the gate scores what the operator saw once the
 file is on the served version's record run (the run `edge.bench` logs to). H12's live-run script
 logs it; by hand, on the desktop:

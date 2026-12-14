@@ -16,7 +16,7 @@ What `meta-mlops-cv/` adds on top of the layers:
 | `python3-supervision`, `python3-trackers`, `python3-pydeprecate` | the tracker stack, from their wheels |
 | `python3-mlflow-skinny`, `python3-pydantic-settings`, … | the rest of `mlops_cv.edge`'s runtime |
 | `mediamtx` | the release binary; serves only WebRTC (WHEP, :8889) and reads MPEG-TS from `/run/mediamtx/view.sock` (path `view`); its unit is pinned to core 0 |
-| `mlops-cv-edge` | `mlops-cv-edge.service`, which runs the tracking view from `/data` (below) |
+| `mlops-cv-edge` | `mlops-cv-edge.service`, which runs `edge.track_view` from `/data` (below) |
 | `systemd_%.bbappend` | turns on `systemd-repart` (below) |
 
 The image also carries the `ffmpeg` CLI. `files/wic/mlops-cv-edge.wks` is meta-raspberrypi's card

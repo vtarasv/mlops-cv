@@ -160,6 +160,11 @@ def tracking_pass(
     return tracks, ms
 
 
+def temperature() -> float:
+    """The SoC's temperature, °C."""
+    return int(TEMP.read_text()) / 1000
+
+
 @contextlib.contextmanager
 def thermal_log() -> Iterator[list[edge_record.ThermalSample]]:
     """SoC temperature and ARM clock at 1 Hz while the block runs."""
@@ -172,7 +177,7 @@ def thermal_log() -> Iterator[list[edge_record.ThermalSample]]:
             samples.append(
                 edge_record.ThermalSample(
                     t_s=time.monotonic() - t0,
-                    temp_c=int(TEMP.read_text()) / 1000,
+                    temp_c=temperature(),
                     arm_mhz=int(ARM_CLOCK.read_text()) / 1000,
                 )
             )

@@ -8,9 +8,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+import yaml
 
 from mlops_cv.config.settings import (
     AutolabelSettings,
+    EdgeSettings,
     MlflowSettings,
     MonitoringSettings,
     ServingSettings,
@@ -76,3 +78,11 @@ def test_the_fiftyone_app_mounts_where_labeling_trials_land(tmp_path: Path) -> N
     assert _fiftyone_mount(tmp_path) == tmp_path / AutolabelSettings().runs_dir
     (tmp_path / ".env").write_text("AUTOLABEL__RUNS_DIR=labels/run\n")
     assert _fiftyone_mount(tmp_path) == tmp_path / "labels" / "run"
+
+
+def test_the_edge_encoder_writes_where_mediamtx_reads_the_operator_page_s_path() -> None:
+    mediamtx = COMPOSE.parent / "yocto/meta-mlops-cv/recipes-multimedia/mediamtx/files/mediamtx.yml"
+    paths = yaml.safe_load(mediamtx.read_text(encoding="utf-8"))["paths"]
+    assert paths == {"view": {"source": f"unix+mpegts://{EdgeSettings().video_socket}"}}
+    page = COMPOSE.parent / "src/mlops_cv/edge/track_view.html"
+    assert ":8889/view/" in page.read_text(encoding="utf-8")

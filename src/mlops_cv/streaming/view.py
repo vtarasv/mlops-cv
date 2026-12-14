@@ -242,7 +242,7 @@ class Handler(BaseHTTPRequestHandler):
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--sequence", default=None, help="follow only this one (default: the newest)")
-    p.add_argument("--port", type=int, default=8091, help="web port (8090: edge live view)")
+    p.add_argument("--port", type=int, default=8091, help="web port (8090: the edge operator page)")
     return p
 
 

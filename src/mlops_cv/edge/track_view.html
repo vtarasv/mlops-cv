@@ -1,0 +1,80 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Edge tracking</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<style>
+body{margin:0;background:#111;color:#eee;font:15px system-ui;display:flex;flex-direction:column;height:100vh}
+video{flex:1;min-height:0;width:100%;background:#000;object-fit:contain}
+#status{display:flex;flex-wrap:wrap;gap:4px 18px;padding:8px 12px;background:#1b1b1b;font-variant-numeric:tabular-nums}
+#status b{font-weight:600}
+.bad{color:#f55}
+</style>
+</head>
+<body>
+<video id="video" autoplay muted playsinline></video>
+<div id="status">
+  <span>link <b id="link">connecting</b></span>
+  <span>level <b id="level">-</b></span>
+  <span>line <b id="line">-</b></span>
+  <span>video <b id="fps">-</b> frames/s</span>
+  <span>detector <b id="detector_hz">-</b> Hz</span>
+  <span>inference <b id="infer_ms">-</b> ms</span>
+  <span>frame age <b id="frame_age_ms">-</b> ms</span>
+  <span><b id="temp_c">-</b> °C</span>
+  <span>objects <b id="total">-</b> <span id="counts"></span></span>
+</div>
+<script>
+// MediaMTX serves the video over WHEP on its own port; this page's server only sends the status.
+const base = `${location.protocol}//${location.hostname}:8889/view/`;
+const LEVELS = ['L0 normal', 'L1 reduced detector', 'L2 tracking down', 'L3 camera lost'];
+const $ = id => document.getElementById(id);
+let receiver = null, beat = 0, lowSince = null, last = null;
+
+function show(s) {
+  $('level').textContent = LEVELS[s.level];
+  $('level').className = s.level ? 'bad' : '';
+  $('counts').textContent = Object.entries(s.counts).map(([k, n]) => `${k} ${n}`).join(' · ');
+  for (const k of ['line', 'fps', 'detector_hz', 'infer_ms', 'frame_age_ms', 'temp_c', 'total']) $(k).textContent = s[k] ?? '-';
+}
+
+const events = new EventSource('/events');  // reconnects by itself
+events.onmessage = e => { beat = performance.now(); show(JSON.parse(e.data)); };
+
+// The link state, from the status heartbeat and the frames the browser decodes.
+setInterval(async () => {
+  const now = performance.now();
+  let link = 'ok';
+  if (now - beat > 2000) link = 'connection lost';
+  else if (!receiver) link = 'connecting';
+  else {
+    let frames = 0;
+    (await receiver.getStats()).forEach(r => { if (r.type === 'inbound-rtp') frames = r.framesDecoded; });
+    const fps = last ? (frames - last.frames) / ((now - last.t) / 1000) : 30;
+    last = {frames, t: now};
+    lowSince = fps < 15 ? (lowSince ?? now) : null;
+    if (lowSince !== null && now - lowSince >= 2000) link = 'link degraded';
+  }
+  $('link').textContent = link;
+  $('link').className = link === 'ok' ? '' : 'bad';
+}, 1000);
+
+const script = document.createElement('script');
+script.src = base + 'reader.js';
+script.onload = () => new MediaMTXWebRTCReader({
+  url: base + 'whep',
+  onError: err => { receiver = null; last = null; console.warn(err); },  // it retries by itself
+  onTrack: evt => {
+    if (evt.track.kind !== 'video') return;
+    $('video').srcObject = evt.streams[0];
+    receiver = evt.receiver;
+    evt.receiver.jitterBufferTarget = 0;
+  },
+});
+script.onerror = () => setTimeout(() => location.reload(), 2000);  // MediaMTX not up yet
+document.head.appendChild(script);
+</script>
+</body>
+</html>

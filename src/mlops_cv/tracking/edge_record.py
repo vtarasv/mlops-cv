@@ -99,7 +99,13 @@ class ShownFrame(BaseModel):
     drawn: str | None = None  # the processed frame whose tracks were drawn; None: no boxes
     drawn_arrival_s: float | None = None
     tracks: list[list[float]] = []  # the drawn x1 y1 x2 y2 conf cls track_id rows
+    line: str | None = None  # the model line that made the drawn tracks, e.g. yolo26n@640
     level: int = Field(ge=0, le=3)  # the degradation level, L0 normal to L3 camera lost
+
+
+def shown_line(frame: ShownFrame) -> str:
+    """One frame's line of the per-shown-frame record, as ``read_shown`` reads it back."""
+    return frame.model_dump_json() + "\n"
 
 
 def read_shown(text: str) -> list[ShownFrame]:

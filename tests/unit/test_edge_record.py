@@ -74,7 +74,7 @@ def test_tracks_dump_is_pinned_and_round_trips() -> None:
 GOLDEN_SHOWN = (
     '{"frame":"uav0000009_03358_v_0000012.jpg","arrival_s":0.4,'
     '"drawn":"uav0000009_03358_v_0000009.jpg","drawn_arrival_s":0.3,'
-    '"tracks":[[10.5,20.25,30.0,40.75,0.875,1.0,7.0]],"level":1}'
+    '"tracks":[[10.5,20.25,30.0,40.75,0.875,1.0,7.0]],"line":"yolo26n@320","level":1}'
 )
 
 
@@ -88,10 +88,11 @@ def test_shown_frame_record_is_pinned_and_round_trips() -> None:
         drawn="uav0000009_03358_v_0000009.jpg",
         drawn_arrival_s=0.3,
         tracks=[[10.5, 20.25, 30, 40.75, 0.875, 1, 7]],
+        line="yolo26n@320",
         level=1,
     )
-    assert line.model_dump_json() == GOLDEN_SHOWN
-    assert edge_record.ShownFrame.model_validate_json(GOLDEN_SHOWN) == line
+    assert edge_record.shown_line(line) == GOLDEN_SHOWN + "\n"
+    assert edge_record.read_shown(edge_record.shown_line(line) * 2) == [line, line]
 
 
 def test_a_shown_record_reads_back_as_the_tracks_drawn_per_shown_frame() -> None:
@@ -116,7 +117,7 @@ def test_a_frame_shown_twice_reads_back_as_its_last_showing() -> None:
 def test_a_frame_shown_without_boxes_names_no_drawn_frame() -> None:
     """Before the first tracks, or while tracking is down: the video still shows the frame."""
     blank = edge_record.ShownFrame(frame="12", arrival_s=1.0, level=2)
-    assert (blank.drawn, blank.drawn_arrival_s, blank.tracks) == (None, None, [])
+    assert (blank.drawn, blank.drawn_arrival_s, blank.tracks, blank.line) == (None, None, [], None)
 
 
 def test_a_level_off_the_ladder_is_refused() -> None:

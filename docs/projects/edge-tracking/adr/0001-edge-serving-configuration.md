@@ -45,8 +45,8 @@ the 10 Hz floor gives way, not the line: n@640 at 7.5 Hz (31.5 HOTA, M) still be
 
 ## Consequences
 
-- \+ It is 3.26–3.91× faster than the PyTorch baseline, with ΔHOTA ≥ −0.27 for every line as
-  served (M), so the 2× and −2.0 requirements hold.
+- \+ It is 3.41–4.01× faster than the PyTorch baseline, with ΔHOTA ≥ −0.27 for every line as
+  served (M, whole test split on the Pi), so the 2× and −2.0 requirements hold.
 - \+ The centre crop gives aerial targets, which are always far and small, about 1.7× more pixels
   than the full-view mode (D: sensor modes).
 - − The crop sees about 59 % × 44 % of the sensor's field of view (D). The full-view binned mode
@@ -64,8 +64,10 @@ the 10 Hz floor gives way, not the line: n@640 at 7.5 Hz (31.5 HOTA, M) still be
 - A1. Thresholds chosen at 30 Hz on desktop detections stay right at about 10 Hz (A). Check:
   re-tune at the live rate and compare HOTA.
 - A2. The room stays cool enough. The peak was 83 °C in a 20-minute run at an unrecorded room
-  temperature (M). Check: a long run with the room temperature logged.
+  temperature (M). Check: a long run with the room temperature logged. Live: 77.7 °C max
+  upright; mounted upside down, 87.0 °C and throttled to 9.99 Hz (M). Room still unrecorded.
 - A3. The crop helps small objects on real footage (A). The test split cannot show this. Check:
   record the same scene in both modes and compare the tracks.
 - A4. n@640 keeps ≥ 10 Hz with the full application running (A). Check: the live run's
-  frame-to-tracks rate.
+  frame-to-tracks rate. Live: 11.98 Hz at the thermal plateau on a near-empty scene (M); 9.8–11.3
+  on a busy replay sequence (M). A busy live scene is unchecked.

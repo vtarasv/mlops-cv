@@ -40,3 +40,13 @@ page here as it lands.
   onnxruntime CUDA, pre/post contract, API, observability.
 - [Drift monitoring](monitoring.md) — input drift against the champion's own training baseline:
   the statistic, derived thresholds, windows and episodes, episode evidence.
+
+## Projects
+
+- **Edge tracking on the Raspberry Pi 5**: [architecture](projects/edge-tracking/ARCHITECTURE.md)
+  (requirements and measured values, C4, latency budget, failures, cost);
+  ADRs [001 serving configuration](projects/edge-tracking/adr/0001-edge-serving-configuration.md),
+  [002 boxes drawn into frames](projects/edge-tracking/adr/0002-boxes-drawn-into-frames.md),
+  [003 two processes split by core](projects/edge-tracking/adr/0003-two-processes-split-by-core.md);
+  [tuning page](tuning/edge-tracking.md) (every measurement); [edge device](edge.md) (the
+  application).

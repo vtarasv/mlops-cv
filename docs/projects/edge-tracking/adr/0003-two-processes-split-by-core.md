@@ -53,8 +53,8 @@ old mask otherwise.
 ## Assumptions
 
 - A1. The slot copy fits in core 0's spare 29 % (A). Checked without the encoder: core 0 runs
-  `rpicam-vid`, the reader and the slot copy at 16 % mean (M, 4 min, camera). Recheck with H08's
-  encoder.
+  `rpicam-vid`, the reader and the slot copy at 16 % mean (M, 4 min, camera). With the encoder,
+  overlay and page: 64 % mean, 71 % max (M, 5 min, camera).
 - A2. A lock held by a process killed mid-copy costs only that slot (A, by construction): the
   respawn builds a new one, and the tracking process waits on the lock with a timeout, so it
   sees a killed video process and exits.

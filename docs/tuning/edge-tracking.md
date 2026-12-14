@@ -173,6 +173,10 @@ objects ever matched, plus the pass's p95 latency.
 | s320 | 23.72 | 36.2 | 29.38 | 32.13 | 1090 | 0.41 / 5.84 | 44.1 % |
 | s640 | 5.87 | 161.1 | 39.82 | 48.12 | 1734 | 0.27 / 5.33 | 65.9 % |
 
+Per class, n640 as served: HOTA 20.64 person, 49.01 vehicle, 22.14 two-three-wheeler; IDF1 22.66 /
+61.34 / 25.10. Its detector's test mAP50-95 (v3's training run) is 10.6 / 39.3 / 9.3, 19.7 overall
+and 11.6 on small objects; medium and large objects are not recorded.
+
 **INT8 is a negative result** from the earlier scratch sessions, not rerun here (aciq, 96 of 102
 convolutions in int8). It ran at 0.99× / 0.93× / 1.17× / 1.10× the FP16 rate (n320 / n640 / s320 /
 s640). Against FP16 its Δ HOTA was −2.28 / −1.49 / −2.31 / −1.82 and its Δ IDF1 −1.92 / −1.72 /
@@ -304,6 +308,25 @@ The rerun's 20-s pre-check read 82.5 % (33 of 40), the first run's 83.5 % (167 o
 boxes to the frame they are drawn on, both stamped on arrival, then that frame to the screen. The
 scene was a screen with almost nothing drawn (under 0.01 tracks per frame; 1.8 in the throttled
 run), lighter work than a busy replay, so the detector rate is a best case for this temperature.
+
+### Latency pieces, measured before the application
+
+Earlier camera-path and encoder sessions (2026-12-12/13, scratch scripts, not rerun) timed the
+pieces glass-to-glass is made of, at 1280×720 and 30 frames/s with the same libx264 settings and a
+stand-in for the video process. All (M); desktop Chrome over Wi-Fi.
+
+| piece | reading |
+|---|---|
+| sensor timestamp → frame in Python (`rpicam-vid --flush`) | 24.3 ms p50 (25.4 p95) alone; 29.7 (34.3) beside the detector |
+| libx264, 1 thread, unpaced | 8.0 ms a frame |
+| frame drawn → received by Chrome, MPEG-TS ingest | 54 ms p50 |
+| frame drawn → shown in Chrome, MPEG-TS ingest, 1 s IDR interval | 75 ms p50, 93 p95 |
+| the same with RTSP ingest | 41 ms p50, 96 p95 |
+| viewer join (page open → first frame), 1 s / 0.5 s IDR interval | 708 / 382 ms p50, 1,047 / 707 p95 |
+| MediaMTX on core 0 | 0.6 % with no viewer, 2.8–3.2 % with one WebRTC viewer |
+| Wi-Fi, Pi → desktop, TCP over 20 s | 109 Mbit/s mean, lowest 1-s window 90; RTT 6–9 ms |
+
+MPEG-TS ingest holds each frame until the next one starts, one frame period (33 ms) more than RTSP.
 
 ### Reproducing these runs
 

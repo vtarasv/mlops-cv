@@ -51,5 +51,5 @@ be proven first.
 
 - A1. ~200 ms box lag is acceptable to an operator watching a moving aerial camera (A). Check:
   replay scored as seen. Predicting boxes forward with the tracker's velocity is the untested fix.
-- A2. Core 0 keeps enough headroom for the overlay with many tracks (A; measured with the scene in
-  the test room). Check: core-0 load during a busy replay sequence.
+- A2. Core 0 keeps enough headroom for the overlay with many tracks (A). Checked: up to ~30 boxes
+  on a replay sequence, core 0 at 65 % mean, 73 % max (M).

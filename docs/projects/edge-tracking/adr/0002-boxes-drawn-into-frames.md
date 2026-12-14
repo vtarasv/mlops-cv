@@ -40,7 +40,7 @@ already gives the "video without CV" level the browser option was meant to give.
 - − When the link stalls, the boxes freeze with the video. Tracks sent separately could have kept
   updating.
 - − Python stays in the video path. A failure of the video process stops the video until systemd
-  restarts it (~1 s plus a 0.7–1.2 s p95 join, M).
+  restarts it (`RestartSec=3`, D) and the viewer rejoins (0.7–1.05 s p95, M).
 
 **Upgrade path (Way A+):** one libcamera program sends the ISP's main stream to the encoder and a
 small raw stream to the detector, and the browser draws the boxes. The video then has no Python in
@@ -51,5 +51,6 @@ be proven first.
 
 - A1. ~200 ms box lag is acceptable to an operator watching a moving aerial camera (A). Check:
   replay scored as seen. Predicting boxes forward with the tracker's velocity is the untested fix.
-- A2. Core 0 keeps enough headroom for the overlay with many tracks (A). Checked: up to ~30 boxes
-  on a replay sequence, core 0 at 65 % mean, 73 % max (M).
+- A2. Core 0 keeps enough headroom for the overlay with many tracks (A). Partly checked: up to
+  ~30 boxes on a replay sequence (no `rpicam-vid`, ~10 % of core 0 on the camera) at 65 % mean,
+  73 % max (M). The camera with a busy scene is not measured.

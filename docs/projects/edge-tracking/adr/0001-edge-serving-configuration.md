@@ -65,7 +65,7 @@ the 10 Hz floor gives way, not the line: n@640 at 7.5 Hz (31.5 HOTA, M) still be
   re-tune at the live rate and compare HOTA.
 - A2. The room stays cool enough. The peak was 83 °C in a 20-minute run at an unrecorded room
   temperature (M). Check: a long run with the room temperature logged. Live: 77.7 °C max
-  upright; mounted upside down, 87.0 °C and throttled to 9.99 Hz (M). Room still unrecorded.
+  upright; mounted upside down, 85.0 °C mean (max 87.0) and throttled to 9.99 Hz (M). Room still unrecorded.
 - A3. The crop helps small objects on real footage (A). The test split cannot show this. Check:
   record the same scene in both modes and compare the tracks.
 - A4. n@640 keeps ≥ 10 Hz with the full application running (A). Check: the live run's

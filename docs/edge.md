@@ -232,13 +232,19 @@ frame), so it follows load on cores 1–3, not the source's fps. 5 Hz keeps dete
 n320's on the Pi 5 beside the encoder: 11.1 Hz against 47.5 Hz (M); that it holds under load is
 (A). It scales the whole frame-to-tracks time, as it was measured. The 5–7 Hz gap is the
 hysteresis. Every threshold is in `EDGE__DEGRADATION__*`; the hold times, 0.5 s and the 2 s
-restart period are (A). The restart period must exceed `rpicam-vid`'s time to its first frame, or
-a restarting camera is killed before it sends one. Temperature is in each level-change line and
+restart period are (A). The restart period must exceed `rpicam-vid`'s time to its first frame
+(0.34–0.36 s, M), or a restarting camera is killed before it sends one. Temperature is in each level-change line and
 the 10 s journal line, and on the status line; it is never a trigger. The line the tracking
 process runs is a shared index it reads before each frame; a set in flight at a switch is rated
 as its own line's. L3 covers a camera lost after the first frame: no first frame is still a
-startup error. An L2 respawn loads both lines' models, so it takes longer than the 2.4 s
-measured with one (M).
+startup error.
+
+On the Pi 5 with the camera (M): a killed tracking process is back (L2 → L0) in 2.55 s, both
+models loading; a killed `rpicam-vid` in 0.43–0.45 s; a stalled one is L3 after 0.49 s and back
+0.86–0.89 s after the stall. A CPU hog on cores 1–3 (busy loops, `tuning.edge_tracking.hog`)
+drops to L1 in 3.2–6.4 s, and it is back at L0 10.1–15.4 s after the hog stops. Under three
+busy loops n320's mean set time was only 1.85× shorter than n640's (5.0 against 3.0 sets/s); with
+four or six, n320 sank to 1.6–3.0 sets/s, about n640's 1.0–3.2.
 
 `EDGE__DEGRADATION__ON=false` turns L1 and L3 off, to compare the run without them: only the
 served line loads. A camera that exits ends the run (exit 1, systemd restarts); one that stalls

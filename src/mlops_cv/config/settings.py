@@ -159,7 +159,7 @@ class EdgeDegradationSettings(BaseModel):
     up_s: float = 10.0  # (A)
     ratio: float = 4.3  # (M) n320 47.5 Hz / n640 11.1 Hz, whole detect loop beside the encoder
     lost_s: float = 0.5  # (A) no camera frame for this long, waiting -> L3
-    restart_s: float = 2.0  # (A) a lost camera's restart period; above rpicam-vid's start time
+    restart_s: float = 2.0  # (A) a lost camera's restart period; rpicam-vid needs 0.36 s (M)
 
 
 class EdgeSettings(BaseModel):

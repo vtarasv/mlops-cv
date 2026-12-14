@@ -207,6 +207,59 @@ the reruns read within 1.7 % of the originals.
 CPython 3.12.16, torch 2.12.1+cpu, ultralytics 8.4.72, numpy 2.4.6, opencv-python-headless
 4.13.0.92, and the same scipy, supervision and trackers. Each pass logs its set as `packages.json`.
 
+## Reproduced failure: a CPU hog, degradation off and on
+
+The live application replays the whole test split (17 sequences, 6,635 frames) at 30 frames/s on
+the Pi 5, served line n640 v3, while `hog --spinners 3` busy-loops on cores 1–3. Three spinners is
+the load where the fallback line still runs faster than n640; with four or six it does not
+([edge.md](../edge.md#degradation-ladder)). Each mode runs once with `EDGE__DEGRADATION__ON=false`
+(n640 only) and once with the degradation ladder on, both twice (2026-12-14). Each shown record is
+scored as seen by `optimize.edge_gate`, on v3's record run as `hog3-degradation-{off,on}[-repeat]`.
+All numbers are (M); the two values are the run and its repeat.
+
+How it was run (scratch driver, not in the repo): one `track_view` process for the whole split, so
+the ladder's state carries across sequences as it would on the camera. 10 s of black frames come
+first and are left out of the record, so model loading is not scored. The hog starts with the first
+real frame. The tracker's clock jumps 10 s between sequences, so ByteTrack's 1 s lost budget drops
+every track and each sequence starts fresh, as in the replay passes. Before each mode: 20 min of
+n640 warm-up (5 min before the repeats), then the plateau rule. During the modes the SoC sat at
+66–73 °C, the ARM clock at 2.4 GHz, and no firmware throttle flag was set.
+
+| | degradation off | degradation on |
+|---|---|---|
+| HOTA, % | 10.81 / 10.76 | 9.86 / 10.04 |
+| IDF1, % | 7.10 / 6.86 | 6.60 / 6.62 |
+| ID switches | 387 / 369 | 426 / 394 |
+| detector rate, track sets/s | 2.26 / 2.29 | 5.30 / 4.90 |
+| arrival gap p95 (the record's part of detection age), s | 1.25 / 1.23 | 1.03 / 1.03 |
+| time-to-track p50 / p95, s | 2.28 / 7.90, 2.00 / 7.79 | 1.67 / 8.19, 1.70 / 7.03 |
+| objects ever tracked | 21.5 / 20.4 % | 19.6 / 21.0 % |
+| time per level | L0 220.8 s | L0 3.9 / 3.8 s, then L1 216.8 / 217.0 s |
+| video into the encoder | 30.0 frames/s, every frame | 30.0 frames/s, every frame |
+
+Without the hog the same line scores HOTA 35.83 and IDF1 41.95 on the replay passes. With the
+degradation on, the application drops to L1 3.8–3.9 s after the hog starts and never comes back up.
+L1 doubles the detector rate, cuts the arrival gap p95 by 0.2 s and time-to-track p50 by 0.3–0.6 s.
+It costs 0.7–1.0 HOTA points and 0.2–0.5 IDF1 points, in both pairs: under this hog the fallback
+line's faster boxes do not make up for its weaker detector.
+
+**The 4.3× ratio does not hold under load.** n640's set time under the hog is uniformly slow (p50
+438 / 421 ms, mean 441 / 436 ms). n320's is bimodal (p50 64 / 67 ms, mean 187 / 202 ms, p95 591 /
+597 ms): a set either fits between the spinners' time slices or waits for them. The ratio is
+6.9× / 6.3× by median and 2.4× / 2.2× by mean, not the 4.3 the ladder assumes. The up rule needs
+n320 sets of at most 33 ms (7 Hz × 4.3), which never came. That is the right call here, since n640
+would have run at about 2.3 Hz.
+
+**The 5 Hz arithmetic holds only at a steady rate.** On a steady detector the arrival gap p95 is
+about two set times plus one frame: 0.200 s at 10.8 sets/s on an unloaded replay of one sequence.
+That matches "frame waits for the next set + the set itself". But the 5 Hz bar left out the time from
+the arrival stamp to the operator's screen (93 ms p95, measured from the stamp to Chrome showing the
+frame beside the encoder). With it,
+detection age p95 reaches 400 ms at a set time near 135 ms (about 7.5 Hz), not 190 ms. Under the
+hog the slow tail of set times decides the p95: 1.03 s at a mean of 4.9–5.3 sets/s, 1.23–1.25 s at
+2.3. A trigger on the mean rate does not bound detection age there. The glass-to-glass p95 from the
+live run replaces the 93 ms.
+
 ## CPU hog
 
 ```bash

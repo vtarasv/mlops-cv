@@ -27,20 +27,16 @@ Targets are (A), set before any measurement.
 
 | Requirement | Target (A) | Measured | Verdict |
 |---|---|---|---|
-| Speed gain, NCNN ÷ PyTorch frame-to-tracks rate | ≥ 2× per model line | 3.41–4.01× (M, T) | met |
+| Speed gain, NCNN ÷ PyTorch frame-to-tracks rate | ≥ 2× per model line | 3.41–4.01× of mean rates (M, T) | met |
 | Δ HOTA, Δ IDF1 vs PyTorch | ≥ −2.0 points | ≥ −0.27, ≥ −0.39 (M, T) | met |
 | Glass-to-glass latency, p95 | ≤ 250 ms | 170 ms ±30 (p50 143) (M, T) | met |
 | Detection age, p95 | ≤ 400 ms | 337 ms, an upper bound (M, T) | met, near-empty scene |
-| Video rate at the operator | ≥ 15 frames/s | 30.0 decoded (min 27.8) (M, T) | met |
-| Tracker input rate | ≥ 10 Hz | 11.98 Hz (M, T) | met, near-empty scene |
-| Time-to-track, p95 | ≤ 1 s | 5.91 s (p50 0.41) (M, T) | **not met** |
+| Video rate at the operator | ≥ 15 frames/s | 30.0 mean decoded (worst second 27.8) (M, T) | met |
+| Tracker input rate | ≥ 10 Hz | 11.98 Hz mean (M, T) | met, near-empty scene |
+| Time-to-track, p95 | ≤ 1 s | 5.91 s (p50 0.41), over the 57.6 % of objects ever tracked (M, T) | **not met** |
 | Video bitrate, 1280×720, one viewer | ≤ 3 Mbit/s | 1.93 mean, 2.18 max (M, T) | met |
-| All at the thermal plateau | after 20 min | 76.0 °C mean, 77.7 max (M, T) | met |
+| All at the thermal plateau | after 20 min | 76.0 °C mean, 77.7 max (M, T) | met, near-empty scene |
 | Power | reported | not measured: no meter | gap |
-
-The live scene had under 0.01 tracks per frame (M, T); a busy replay ran 9.8–11.3 track sets/s
-(M, E). Time-to-track p95 (replay 5.74 s + glass-to-glass) is set by objects the detector cannot
-yet see; it barely moves across the four model lines (5.33–6.69 s, M, T).
 
 **Accuracy by class** of the served line: HOTA 20.6 person, 49.0 vehicle, 22.1
 two-three-wheeler (M, [T](../../tuning/edge-tracking.md#replay-comparison-pytorch--ncnn-on-the-pi-5)).
@@ -71,9 +67,9 @@ flowchart LR
   desk["Desktop: MLflow registry,<br/>continuous training, edge-gate"]
   ap["Autopilot / flight controller"]
   scene -->|light| pi
-  pi -->|"WebRTC video + SSE status, Wi-Fi"| op
-  desk -.->|"champions, pulled once (--pull-only)"| pi
-  pi -.->|"tracks dumps, shown records (measurement only)"| desk
+  pi -->|"WebRTC video +<br/>SSE status, Wi-Fi"| op
+  desk -.->|"champions, pulled once<br/>(--pull-only)"| pi
+  pi -.->|"tracks dumps, shown records<br/>(measurement only)"| desk
   pi ~~~ ap
   classDef out stroke-dasharray: 5 5
   class ap,desk out
@@ -96,9 +92,9 @@ flowchart LR
   br["operator's browser<br/>page + WHEP player"]
   cam -->|pipe| vid
   data -->|replay| vid
-  vid -->|newest-frame slot, shared memory| trk
-  trk -->|newest tracks, pipe| vid
-  vid -->|raw frames with boxes| ff -->|MPEG-TS, Unix socket| mtx
+  vid -->|"newest-frame slot,<br/>shared memory"| trk
+  trk -->|"newest tracks,<br/>pipe"| vid
+  vid -->|raw frames with boxes| ff -->|"MPEG-TS,<br/>Unix socket"| mtx
   mtx -->|WebRTC| br
   vid -->|page + SSE| br
 ```

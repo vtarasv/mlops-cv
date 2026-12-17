@@ -321,10 +321,10 @@ flowchart LR
   browser["operator's browser"]
 
   registry --> bench
-  registry -->|"--pull-only: both lines' champions"| live
-  live -->|"WebRTC video · SSE status"| browser
-  live -.->|"shown record, once logged"| record
-  bench -->|"latency · detections.json · tracks.json · version tags"| record
+  registry -->|"--pull-only:<br/>both lines' champions"| live
+  live -->|"WebRTC video ·<br/>SSE status"| browser
+  live -.->|"shown record,<br/>once logged"| record
+  bench -->|"latency · detections.json ·<br/>tracks.json · version tags"| record
   record --> gate
   gate -->|"device mAP · Δ · edge/&lt;label&gt;.md · tracking readings<br/>pass: optimize.measured.&lt;label&gt;"| record
 ```
